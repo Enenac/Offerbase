@@ -8898,7 +8898,7 @@ function showToast(msg,type='success') {
     <!-- settings column -->
     <div style="width:430px;flex-shrink:0;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding-right:6px">
       <div class="ml-box"><div class="ml-h">Регион (тир)</div><div id="mlRegions" class="ml-pills"></div>
-        <input class="form-input" id="mlGeos" autocomplete="off" placeholder="Или гео вручную: IT DE PL" oninput="mlGeosTyped(this)" style="margin-top:8px;font-family:'IBM Plex Mono',monospace;font-size:12px"></div>
+        <input class="form-input" id="mlGeos" autocomplete="off" placeholder="Или гео вручную: IT DE PL" oninput="mlGeosTyped(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();mlGeosTyped(this);mlBuild();}" style="margin-top:8px;font-family:'IBM Plex Mono',monospace;font-size:12px"></div>
       <div class="ml-box"><div class="ml-h">Источник <span class="ml-sub">— пусто = все</span></div><div id="mlSources" class="ml-pills"></div></div>
       <div class="ml-box"><div class="ml-h">Тип игры <span class="ml-sub">— пусто = все</span></div><div id="mlTypes" class="ml-pills"></div></div>
       <div class="ml-box"><div class="ml-h">Дата получения</div><div id="mlDates" class="ml-pills"></div>
