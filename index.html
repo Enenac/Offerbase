@@ -4820,8 +4820,14 @@ function marginForRate(value) {
 
 // subtracts the tier-matched margin from the numeric part of a rate string, preserving
 // whatever currency symbol/suffix formatting the original had — "225 USD" -> "205 USD"
+// a rate typed as a bare number ("140") has no currency — the app treats it as USD everywhere
+// (rate_usd_num), so make that explicit in the output instead of sending a naked number
+function bareRateWithCur(r) {
+  return (typeof r === 'string' && /^\s*\d+([.,]\d+)?\s*$/.test(r)) ? r.trim() + ' USD' : r;
+}
 function marginAdjustedRateText(rateStr) {
   if (!rateStr) return rateStr;
+  rateStr = bareRateWithCur(rateStr);
   const m = rateStr.match(/-?\d+(\.\d+)?/);
   if (!m) return rateStr;
   const num = parseFloat(m[0]);
@@ -5515,7 +5521,7 @@ function buildBundleEntries(rows, on, applyMargin) {
   const fieldPart = (f, o) => {
     let v = val(o[f.key]);
     if (!v) return '';
-    if (f.key === 'rate' && applyMargin) v = marginAdjustedRateText(v);
+    if (f.key === 'rate') { v = bareRateWithCur(v); if (applyMargin) v = marginAdjustedRateText(v); }
     if (f.key === 'geo') {
       const fe = flagEmoji(v);
       return (fe ? fe + ' ' : '') + (f.prefix || '') + v;
