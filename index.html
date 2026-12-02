@@ -9186,7 +9186,7 @@ function showToast(msg,type='success') {
         <div class="form-group"><label class="form-label">Источник трафика</label><input class="form-input" id="edit-del-source" placeholder="FB"></div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
-        <div class="form-group"><label class="form-label">Источник оффера</label><input class="form-input" id="edit-del-by" placeholder="Кто нам дал..."></div>
+        <div class="form-group"><label class="form-label">Источник оффера</label><input class="form-input" id="edit-del-by" list="delPartnersList" autocomplete="off" placeholder="Кто нам дал..." onfocus="fillDelPartnersList()"></div>
         <div class="form-group"><label class="form-label">Выдаём партнёру</label><input class="form-input" id="edit-del-partner" placeholder="Кому отдаём..."></div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
