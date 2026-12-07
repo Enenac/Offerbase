@@ -3917,7 +3917,8 @@ async function openReqDetail(reqId) {
           <div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.07em;font-family:'IBM Plex Mono',monospace">Новый формат</div>
           <button class="btn btn-ghost" id="reqParseBtn-${reqId}" style="font-size:10.5px;padding:4px 9px" onclick="parseReqWithAI('${reqId}')"><i class="ti ti-sparkles"></i>Распознать (ИИ)</button>
         </div>
-        <textarea class="form-input" id="reqNotesField-${reqId}" style="width:100%;min-height:150px;resize:vertical;line-height:1.5;white-space:pre-wrap;font-family:'IBM Plex Mono',monospace" placeholder="Преобразуй запрос в удобный формат..." onchange="saveReqField('${reqId}','notes',this.value)">${esc(req.notes)}</textarea>
+        <div id="reqNotesView-${reqId}" class="form-input" title="Нажми, чтобы редактировать" onclick="reqNotesEdit('${reqId}')" style="width:100%;min-height:150px;line-height:1.5;white-space:pre-wrap;word-break:break-word;font-family:'IBM Plex Mono',monospace;cursor:text;display:${(req.notes||'').trim()?'block':'none'}">${flagEmojiToImg(esc(req.notes))}</div>
+        <textarea class="form-input" id="reqNotesField-${reqId}" style="width:100%;min-height:150px;resize:vertical;line-height:1.5;white-space:pre-wrap;font-family:'IBM Plex Mono',monospace;display:${(req.notes||'').trim()?'none':'block'}" placeholder="Преобразуй запрос в удобный формат..." onchange="saveReqField('${reqId}','notes',this.value)" onblur="reqNotesShow('${reqId}')">${esc(req.notes)}</textarea>
       </div>
 
       ${(req.proposed_offer || req.status === 'proposed' || req.status === 'proposed_alt' || req.status === 'closed') ? `
@@ -4115,6 +4116,19 @@ async function autoParseRequestOnCreate(reqId, rawText) {
   }
 }
 
+// "Новый формат": shown as flags (images) when not being edited — a textarea can't hold images and
+// Windows renders flag emoji as plain letters
+function reqNotesEdit(id) {
+  const v = document.getElementById('reqNotesView-' + id), t = document.getElementById('reqNotesField-' + id);
+  if (!v || !t) return;
+  v.style.display = 'none'; t.style.display = 'block'; t.focus();
+}
+function reqNotesShow(id) {
+  const v = document.getElementById('reqNotesView-' + id), t = document.getElementById('reqNotesField-' + id);
+  if (!v || !t || !t.value.trim()) return;
+  v.innerHTML = flagEmojiToImg(esc(t.value));
+  t.style.display = 'none'; v.style.display = 'block';
+}
 async function parseReqWithAI(reqId) {
   const req = allRequests.find(r => r.id === reqId);
   const text = (req?.raw_text || '').trim();
@@ -4128,7 +4142,7 @@ async function parseReqWithAI(reqId) {
     const line = await fetchParsedRequestLine(text, controller.signal);
     clearTimeout(timeoutId);
     if (!line) { showToast('Не удалось распознать поля', 'error'); return; }
-    if (field) field.value = line;
+    if (field) { field.value = line; reqNotesShow(reqId); }
     await saveReqField(reqId, 'notes', line);
     showToast('Запрос распознан', 'success');
   } catch (e) {
