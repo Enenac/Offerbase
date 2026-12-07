@@ -7570,29 +7570,44 @@ async function mlBuild() {
       if (sa[1] !== sb2[1]) return sa[1].localeCompare(sb2[1]);
       return ML.sort ? mlShownUsd(b) - mlShownUsd(a) : 0;
     });
-    // one block per region: its name, then its offers (GEO by GEO, best rate first)
-    const blocks = [], ordered = [];
-    let total = 0;
-    groups.forEach(g => {
-      const gr = rows.filter(o => g.geos.includes((o.geo || '').toUpperCase()));
-      if (!gr.length) return;
-      ordered.push(...gr);
-      const ents = buildBundleEntries(gr, k => exportFieldsEnabled[k], bundleApplyMargin);
-      if (!ents.length) return;
-      total += ents.length;
-      blocks.push((g.name ? g.name + '\n' : '') + bundleEntriesToText(ents, true, true));
-    });
-    const entries = { length: total };
-    _mlRows = ordered; _mlBuilt = true;
-    mlRenderPartners(ordered);
-    document.getElementById('mlText').value = blocks.join('\n\n');
-    document.getElementById('mlCount').textContent = `${entries.length} оффер(ов)` + (skipped ? ` · уже отправлено, пропущено: ${skipped}` : '') + (cutMin ? ` · ниже минимума: ${cutMin}` : '') + (ex.size ? ` · без партнёров: ${ex.size}` : '');
-    if (!entries.length) showToast(skipped ? 'Новых офферов нет — всё уже отправлялось' : 'По этим фильтрам офферов нет', 'error');
+    _mlAll = { rows, groups, skipped, cutMin, exN: ex.size };
+    mlRender();
   } catch (e) {
     showToast('Ошибка сборки: ' + e.message, 'error');
   } finally {
     btn.disabled = false; btn.innerHTML = '<i class="ti ti-stack-2"></i>Собрать рассылку';
   }
+}
+
+// the built mailing is re-rendered from _mlAll whenever a partner chip is toggled (hidden partners' offers drop out)
+let _mlAll = null;
+const _mlHide = new Set();
+function mlRender() {
+  if (!_mlAll) return;
+  const { rows: all, groups, skipped, cutMin, exN } = _mlAll;
+  const rows = all.filter(o => !_mlHide.has((o.partner || '').trim().toLowerCase()));
+  // one block per region: its name, then its offers (GEO by GEO, best rate first)
+  const blocks = [], ordered = [];
+  let total = 0;
+  groups.forEach(g => {
+    const gr = rows.filter(o => g.geos.includes((o.geo || '').toUpperCase()));
+    if (!gr.length) return;
+    ordered.push(...gr);
+    const ents = buildBundleEntries(gr, k => exportFieldsEnabled[k], bundleApplyMargin);
+    if (!ents.length) return;
+    total += ents.length;
+    blocks.push((g.name ? g.name + '\n' : '') + bundleEntriesToText(ents, true, true));
+  });
+  _mlRows = ordered; _mlBuilt = true;
+  mlRenderPartners(all);
+  document.getElementById('mlText').value = blocks.join('\n\n');
+  document.getElementById('mlCount').textContent = `${total} оффер(ов)` + (skipped ? ` · уже отправлено, пропущено: ${skipped}` : '') + (cutMin ? ` · ниже минимума: ${cutMin}` : '') + (exN ? ` · без партнёров: ${exN}` : '') + (_mlHide.size ? ` · скрыто партнёров: ${_mlHide.size}` : '');
+  if (!total && !_mlHide.size) showToast(skipped ? 'Новых офферов нет — всё уже отправлялось' : 'По этим фильтрам офферов нет', 'error');
+}
+function mlTogglePartner(name) {
+  const k = String(name).trim().toLowerCase();
+  if (_mlHide.has(k)) _mlHide.delete(k); else _mlHide.add(k);
+  mlRender();
 }
 
 // who the offers in the built text come from — so the same offers aren't sent back to those partners
@@ -7601,10 +7616,10 @@ function mlRenderPartners(rows) {
   const m = new Map();
   rows.forEach(o => { const n = (o.partner || '').trim(); if (!n) return; const k = n.toLowerCase(); if (!m.has(k)) m.set(k, { n, c: 0 }); m.get(k).c++; });
   const list = [...m.values()].sort((a, b) => b.c - a.c || a.n.localeCompare(b.n));
-  _mlPartnerNames = list.map(x => x.n);
+  _mlPartnerNames = list.filter(x => !_mlHide.has(x.n.toLowerCase())).map(x => x.n);
   document.getElementById('mlPartnersBox').style.display = list.length ? '' : 'none';
   document.getElementById('mlPartnersN').textContent = list.length ? `— ${list.length}` : '';
-  document.getElementById('mlPartners').innerHTML = list.map(x => `<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:14px;font-size:12px;background:var(--bg3);border:0.5px solid var(--border2);color:var(--text1)">${esc(x.n)}<span style="font-size:10px;color:var(--text3);font-family:'IBM Plex Mono',monospace">${x.c}</span></span>`).join('');
+  document.getElementById('mlPartners').innerHTML = list.map(x => { const off = _mlHide.has(x.n.toLowerCase()); return `<span onclick="mlTogglePartner(this.dataset.n)" data-n="${esc(x.n).replace(/"/g,'&quot;')}" title="${off ? 'Нажми, чтобы вернуть офферы' : 'Нажми, чтобы убрать офферы этого партнёра'}" style="cursor:pointer;user-select:none;display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:14px;font-size:12px;${off ? 'background:rgba(239,68,68,0.15);border:0.5px solid rgba(239,68,68,0.6);color:#f87171;text-decoration:line-through;box-shadow:0 0 8px rgba(239,68,68,0.35)' : 'background:var(--bg3);border:0.5px solid var(--border2);color:var(--text1)'}">${esc(x.n)}<span style="font-size:10px;opacity:.6;font-family:'IBM Plex Mono',monospace">${x.c}</span></span>`; }).join('');
 }
 function mlCopyPartners() {
   if (!_mlPartnerNames.length) return;
