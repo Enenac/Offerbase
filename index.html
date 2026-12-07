@@ -3479,7 +3479,7 @@ function aiCandidates() {
   if (days != null) { from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - days); }
   let list = allRequests.filter(r => (r.raw_text || '').trim()
     && (!onlyNew || r.status === 'new')
-    && !['not_found', 'kultra', 'wishlist', 'rejected'].includes(r.status)
+    && !['not_found', 'kultra', 'wishlist', 'rejected', 'duplicate'].includes(r.status)
     && (!skipDone || !(r.notes || '').trim())
     && (!from || (r.created_at && new Date(r.created_at) >= from)));
   list.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
@@ -3597,7 +3597,7 @@ async function loadRequests() {
 }
 
 const REQ_STATUS_LABELS = {
-  new: 'Новый', sent: 'В работе', proposed: 'Предложен', proposed_alt: 'Предложена альтернатива', rejected: 'Отклонён', not_found: 'Не найдено', wishlist: 'Вишлист', kultra: 'KULTRA', closed: 'Закрыт'
+  new: 'Новый', sent: 'В работе', proposed: 'Предложен', proposed_alt: 'Предложена альтернатива', rejected: 'Отклонён', not_found: 'Не найдено', wishlist: 'Вишлист', kultra: 'KULTRA', duplicate: 'Повторный запрос', closed: 'Закрыт'
 };
 
 const KB_COLUMNS = [
@@ -3614,6 +3614,7 @@ const KB_COUNT_STYLES = {
   'cnt-prop': 'background:#0a2a1a;color:#10b981;border:0.5px solid #0a5a2a',
   'cnt-alt':  'background:#0a2624;color:#14b8a6;border:0.5px solid #0a5a52',
   'cnt-rej':  'background:#2a0a0a;color:#ef4444;border:0.5px solid #5a1a1a',
+  'cnt-dup':  'background:#2a1a0a;color:#fb923c;border:0.5px solid #6a3a0a',
   'cnt-nf':   'background:#0a2030;color:#0ea5e9;border:0.5px solid #0a4a6a',
   'cnt-wish': 'background:#1e0a2e;color:#a855f7;border:0.5px solid #3a1a5a',
   'cnt-kul':  'background:#2e0a12;color:#fb7185;border:0.5px solid #5a1a2a',
@@ -3630,6 +3631,7 @@ const REQ_STATUS_META = {
   not_found:    { dot: '#0ea5e9', countCls: 'cnt-nf' },
   wishlist:     { dot: '#a855f7', countCls: 'cnt-wish' },
   kultra:       { dot: '#fb7185', countCls: 'cnt-kul' },
+  duplicate:    { dot: '#fb923c', countCls: 'cnt-dup' },
   closed:       { dot: '#6b7280', countCls: 'cnt-cls' },
 };
 
@@ -3662,7 +3664,7 @@ function renderRequestsList() {
   const showNotFound = document.getElementById('showNotFound')?.checked;
   const showWishlist = document.getElementById('showWishlist')?.checked;
   const showKultra = isAdmin && document.getElementById('showKultra')?.checked;
-  const allowed = ['new', 'sent', 'proposed', 'proposed_alt', 'closed'];
+  const allowed = ['new', 'sent', 'proposed', 'proposed_alt', 'duplicate', 'closed'];
   if (showWishlist) allowed.push('wishlist');
   if (showRejected) allowed.push('rejected');
   if (showNotFound) allowed.push('not_found');
@@ -3726,6 +3728,7 @@ function renderRequests() {
   if (showRejected) cols.push({ key: 'rejected',  label: 'Отклонён',  dot: '#ef4444', countCls: 'cnt-rej' });
   if (showNotFound) cols.push({ key: 'not_found', label: 'Не найдено', dot: '#0ea5e9', countCls: 'cnt-nf' });
   if (showKultra) cols.push({ key: 'kultra', label: 'KULTRA', dot: '#fb7185', countCls: 'cnt-kul' });
+  cols.push({ key: 'duplicate', label: 'Повторный запрос', dot: '#fb923c', countCls: 'cnt-dup' });
   cols.push(KB_COLUMNS[4]); // Закрыт
 
   board.style.gridTemplateColumns = `repeat(${cols.length}, minmax(0, 1fr))`;
@@ -3931,7 +3934,7 @@ async function openReqDetail(reqId) {
         <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
           <span style="font-size:11px;color:var(--text3)">Статус:</span>
           <select class="form-select" style="font-size:11px;padding:4px 8px;width:auto" onchange="updateReqStatus('${reqId}', this.value)">
-            ${['new', 'sent', 'proposed', 'proposed_alt', 'rejected', 'not_found', 'wishlist', ...(isAdmin ? ['kultra'] : []), 'closed'].map(s => `<option value="${s}" ${req.status === s ? 'selected' : ''}>${REQ_STATUS_LABELS[s]}</option>`).join('')}
+            ${['new', 'sent', 'proposed', 'proposed_alt', 'rejected', 'not_found', 'wishlist', 'duplicate', ...(isAdmin ? ['kultra'] : []), 'closed'].map(s => `<option value="${s}" ${req.status === s ? 'selected' : ''}>${REQ_STATUS_LABELS[s]}</option>`).join('')}
           </select>
         </div>
       </div>
@@ -5952,7 +5955,7 @@ function renderMobileRequests() {
   if (!list || !chips) return;
   const esc = s => (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-  const allowed = ['new', 'sent', 'proposed', 'proposed_alt', 'closed'];
+  const allowed = ['new', 'sent', 'proposed', 'proposed_alt', 'duplicate', 'closed'];
   const pool = allRequests.filter(r => allowed.includes(r.status));
 
   chips.innerHTML = [['all', 'Все'], ...allowed.map(k => [k, REQ_STATUS_LABELS[k]])].map(([k, label]) => {
