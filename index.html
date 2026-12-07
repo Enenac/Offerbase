@@ -1601,6 +1601,7 @@ function initApp() {
   initInfiniteScroll();
   initTasksRealtime();
   initDeliveriesRealtime();
+  initRequestsRealtime();
   document.getElementById('searchInput').addEventListener('input', e => {
     searchQuery = e.target.value.toLowerCase();
     currentPage_offers = 0;
@@ -2990,6 +2991,34 @@ function initDeliveriesRealtime() {
     .subscribe();
   setInterval(refreshDeliveriesLive, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshDeliveriesLive(); });
+}
+
+// ── Requests stay live too: a new/changed request appears without reloading ──
+// Realtime needs replication on public.requests (and request_items/request_dispatches); a 20 s check is the safety net.
+let _reqLiveBusy = false;
+function requestsViewActive() { return isMobile() ? (typeof mSection !== 'undefined' && mSection === 'requests') : currentPage === 'requests'; }
+async function refreshRequestsLive() {
+  if (_reqLiveBusy || document.hidden) return;
+  _reqLiveBusy = true;
+  try {
+    if (!requestsViewActive()) { updateRequestsBadge(); return; }
+    const open = id => { const e = document.getElementById(id); return e && !e.classList.contains('hidden'); };
+    if (open('reqDetailOverlay') || open('newReqOverlay') || open('aiReqOverlay')) return; // don't pull the rug from under an open window
+    const a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+    const { data, error } = await sb.from('requests').select('*').eq('project', currentProject).order('created_at', { ascending: false });
+    if (error || !data) return;
+    if (JSON.stringify(data) === JSON.stringify(allRequests)) return;
+    await loadRequests();
+    if (typeof mSection !== 'undefined' && mSection === 'requests' && isMobile()) renderMobileRequests();
+  } finally { _reqLiveBusy = false; }
+}
+function initRequestsRealtime() {
+  sb.channel('requests-realtime')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'requests' }, () => { refreshRequestsLive(); })
+    .subscribe();
+  setInterval(refreshRequestsLive, 20000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshRequestsLive(); });
 }
 
 function initTasksRealtime() {
