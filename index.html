@@ -4283,6 +4283,21 @@ async function deleteRequest(reqId) {
   await loadRequests();
 }
 
+async function deleteAllRequests() {
+  const ids = (allRequests || []).map(r => r.id);
+  if (!ids.length) { showToast && showToast('Запросов нет'); return; }
+  if (!confirm(`Удалить ВСЕ запросы проекта (${ids.length} шт.) вместе с позициями и отправками? Это нельзя отменить.`)) return;
+  if (!confirm(`Точно удалить ${ids.length} запрос(ов)?`)) return;
+  for (let i = 0; i < ids.length; i += 100) {
+    const part = ids.slice(i, i + 100);
+    await sb.from('request_items').delete().in('request_id', part);
+    await sb.from('request_dispatches').delete().in('request_id', part);
+    const { error } = await sb.from('requests').delete().in('id', part);
+    if (error) { alert('Ошибка удаления: ' + error.message); break; }
+  }
+  await loadRequests();
+}
+
 // ── NEW REQUEST ───────────────────────────────────────
 function openNewRequestModal() {
   try {
@@ -8648,6 +8663,7 @@ function showToast(msg,type='success') {
         <button class="btn btn-ghost req-view active" data-view="list" onclick="setReqView('list')" style="font-size:12px;padding:5px 11px" title="Список"><i class="ti ti-list"></i></button>
       </div>
       <button class="btn btn-ghost" onclick="openAiReqModal()" title="Привести запросы к единому формату по твоему промпту"><i class="ti ti-sparkles"></i>ИИ-обработка</button>
+      <button class="btn btn-ghost" onclick="deleteAllRequests()" style="color:var(--red,#f87171)" title="Удалить все запросы проекта"><i class="ti ti-trash"></i>Удалить все</button>
       <button class="btn btn-primary" onclick="openNewRequestModal()"><i class="ti ti-plus"></i>Новый запрос</button>
     </div>
   </div>
