@@ -693,6 +693,9 @@ tr:hover .row-actions{opacity:1}
       <div class="leftnav-item" id="lnav-requests" onclick="switchPage('requests')" title="Запросы">
         <i class="ti ti-inbox"></i><span>Запросы</span><span class="nav-badge" id="reqNewBadge"></span>
       </div>
+      <div class="leftnav-item" id="lnav-reqparse" onclick="switchPage('reqparse')" title="Парсинг запросов" style="display:none">
+        <i class="ti ti-wand"></i><span>Парсинг</span>
+      </div>
       <div class="leftnav-item" id="lnav-tasks" onclick="switchPage('tasks')" title="Таксы" style="display:none">
         <i class="ti ti-checklist"></i><span>Таксы</span>
       </div>
@@ -2902,8 +2905,8 @@ function applyHashRoute() {
     const mobilePages = ['offers', 'requests', 'deliveries', 'mailing', 'tasks'];
     if (mobilePages.includes(hash) && !(hash === 'tasks' && hideTasks)) mSwitchSection(hash);
   } else {
-    const desktopPages = ['offers', 'direct', 'partners', 'requests', 'settings', 'deliveries', 'tasks', 'stats', 'mailing'];
-    if (desktopPages.includes(hash) && !(hash === 'stats' && !isAdmin) && !(hash === 'direct' && !isAdmin) && !(hash === 'tasks' && hideTasks)) switchPage(hash);
+    const desktopPages = ['offers', 'direct', 'partners', 'requests', 'settings', 'deliveries', 'tasks', 'stats', 'mailing', 'reqparse'];
+    if (desktopPages.includes(hash) && !(hash === 'reqparse' && !isAdmin) && !(hash === 'stats' && !isAdmin) && !(hash === 'direct' && !isAdmin) && !(hash === 'tasks' && hideTasks)) switchPage(hash);
   }
 }
 
@@ -2932,6 +2935,8 @@ function applyAdminUI() {
   if (ls) ls.style.display = isAdmin ? '' : 'none';
   const ld = document.getElementById('lnav-direct');
   if (ld) ld.style.display = isAdmin ? '' : 'none';
+  const lrp = document.getElementById('lnav-reqparse');
+  if (lrp) lrp.style.display = isAdmin ? '' : 'none';
   if (!isAdmin) {
     const snf = document.getElementById('showNotFound'); if (snf) snf.checked = false;
     const sk = document.getElementById('showKultra'); if (sk) sk.checked = false;
@@ -7692,19 +7697,170 @@ async function mlResetSent() {
   showToast('История очищена', 'success'); mlRefreshSentInfo();
 }
 
+
+// ── Парсинг запросов (admin only) ──────────────────────────────────────────────
+// Raw partner message -> AI -> lines "ГЕО • Бренды • Источник • Тип игры • Комментарий" -> match against
+// active offers -> saved as one row in `requests` (title = partner, raw_text = original, notes = these lines).
+const RP_DEFAULT_PROMPT = `Ты помогаешь менеджеру по офферам. На вход — сырое сообщение партнёра с запросом оффера(ов).
+Приведи его к строгому формату — по одной строке на каждую группу одинаковых гео/источника/типа игры:
+ГЕО • Бренд1, Бренд2 • Источник • Тип игры • Комментарий
+Правила:
+- ГЕО — двухбуквенные коды ISO через пробел (AR CO, IT). Страны словами переведи в коды (Италия → IT, Великобритания → UK). Без флагов-эмодзи.
+- Бренды — через запятую, в том виде как написал партнёр (домены оставляй как есть). Если брендов нет (просят подборку гео) — поставь «любые».
+- Источник: FB, PPC, ASO, SEO, UAC, TT, Push, SMS, Email и т.п. (фб → FB, гугл → PPC). Если не указан — просто опусти это поле.
+- Тип игры: Slots / Mix / Crash. Если не указан — опусти поле.
+- Комментарий — любые условия (ставка, капа, KPI, «срочно») коротко, если есть.
+- Ничего не выдумывай, не добавляй пояснений.`;
+const rpPromptKey = () => 'reqparse_prompt:' + currentProject;
+let _rpMatches = [];
+
+async function rpOpen() {
+  const dl = document.getElementById('rpPartnersList');
+  if (dl && !dl.dataset.filled) {
+    let names = (allPartners || []).map(p => (p.name || '').trim()).filter(Boolean);
+    if (!names.length) { const { data } = await sb.from('partners').select('name').eq('project', currentProject); names = (data || []).map(p => (p.name || '').trim()).filter(Boolean); }
+    names = [...new Set(names)].sort((a, b) => a.localeCompare(b));
+    if (names.length) { dl.innerHTML = names.map(n => `<option value="${esc(n)}"></option>`).join(''); dl.dataset.filled = '1'; }
+  }
+  const ta = document.getElementById('rpPrompt');
+  if (ta && !ta.dataset.loaded) {
+    let p = null; try { p = localStorage.getItem(rpPromptKey()); } catch (_) {}
+    ta.value = p || RP_DEFAULT_PROMPT;
+    ta.dataset.loaded = '1';
+    try {
+      const { data } = await sb.from('app_settings').select('value').eq('key', rpPromptKey()).maybeSingle();
+      if (data && data.value && typeof data.value.prompt === 'string' && data.value.prompt.trim()) ta.value = data.value.prompt;
+    } catch (_) {}
+  }
+}
+function rpTogglePrompt() {
+  const w = document.getElementById('rpPromptWrap'), a = document.getElementById('rpPromptArrow');
+  const show = w.style.display === 'none'; w.style.display = show ? '' : 'none'; a.textContent = show ? '— скрыть' : '— показать';
+}
+async function rpSavePrompt() {
+  const prompt = document.getElementById('rpPrompt').value;
+  try { localStorage.setItem(rpPromptKey(), prompt); } catch (_) {}
+  const { error } = await sb.from('app_settings').upsert({ key: rpPromptKey(), value: { prompt }, updated_at: new Date().toISOString() });
+  const st = document.getElementById('rpPromptState');
+  st.textContent = error ? 'Сохранено только в этом браузере' : 'Сохранено ✓';
+  setTimeout(() => { st.textContent = ''; }, 3500);
+}
+function rpResetPrompt() { if (confirm('Вернуть стандартную схему?')) document.getElementById('rpPrompt').value = RP_DEFAULT_PROMPT; }
+
+async function rpParse() {
+  const text = document.getElementById('rpRaw').value.trim();
+  if (!text) { showToast('Вставь текст запроса', 'error'); return; }
+  const prompt = document.getElementById('rpPrompt').value.trim() || RP_DEFAULT_PROMPT;
+  const btn = document.getElementById('rpParseBtn'), st = document.getElementById('rpParseState');
+  btn.disabled = true; st.textContent = 'Распознаю…';
+  try {
+    const res = await aiCall(prompt, text);
+    if (!res) throw new Error('пустой ответ');
+    document.getElementById('rpOut').value = res.split('\n').map(l => l.trimEnd()).join('\n').trim();
+    st.textContent = '';
+    await rpMatch();
+  } catch (e) { st.textContent = ''; showToast('Ошибка распознавания: ' + e.message, 'error'); }
+  finally { btn.disabled = false; }
+}
+
+// "AR CO • casinoplata.zone, 21.com • FB • Slots • коммент" -> [{geo, brand, src, type, note}] (one per geo × brand)
+function rpParseLines(text) {
+  const out = [];
+  (text || '').split('\n').forEach(line => {
+    const l = line.replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '').trim();
+    if (!l) return;
+    const parts = l.split(/\s*[•·]\s*/).map(x => x.trim()).filter(x => x !== '');
+    if (parts.length < 2) return;
+    const geos = (parts[0].match(/\b[A-Za-z]{2}\b/g) || []).map(g => g.toUpperCase());
+    if (!geos.length) return;
+    const brands = parts[1].split(/\s*,\s*/).map(b => b.trim()).filter(Boolean);
+    const rest = parts.slice(2);
+    const SRC = /^(fb|ppc|aso|seo|uac|tt|tiktok|push|sms|email|e-mail|inapp|in-app|tg|reddit|asa|native|ads?|google|meta)\b/i;
+    const TYPE = /^(slots?|mix|crash|casino|sportsbook|cross|chicken)/i;
+    let src = '', type = '', note = [];
+    rest.forEach(x => { if (!src && SRC.test(x)) src = x; else if (!type && TYPE.test(x)) type = x; else note.push(x); });
+    geos.forEach(geo => brands.forEach(brand => out.push({ geo, brand, src, type, note: note.join(' • ') })));
+  });
+  return out;
+}
+const rpBrandKey = b => (b || '').toLowerCase().replace(/\.(com|net|org|bet|io|co|zone|casino|games?|app|win|club)\b/g, '').replace(/[^a-z0-9а-я]/g, '');
+const rpAny = b => /^(люб|any|все|подборка)/i.test((b || '').trim());
+
+async function rpMatch() {
+  const items = rpParseLines(document.getElementById('rpOut').value);
+  const box = document.getElementById('rpMatchBox'), el = document.getElementById('rpMatches');
+  if (!items.length) { box.style.display = 'none'; showToast('Не нашёл строк формата «ГЕО • Бренды • …»', 'error'); return; }
+  box.style.display = ''; el.innerHTML = '<div style="color:var(--text3);font-size:12px">Ищу совпадения…</div>';
+  const geos = [...new Set(items.map(i => i.geo))];
+  const offers = [];
+  for (let p = 0; p < 20; p++) {
+    const { data, error } = await sb.from('offers').select('id,partner,brand,geo,rate,traffic_source,game_type,received_at,partner_type')
+      .eq('project', currentProject).eq('status', 'active').in('geo', geos).order('id').range(p * 1000, p * 1000 + 999);
+    if (error) { el.innerHTML = `<div style="color:var(--red);font-size:12px">Ошибка: ${esc(error.message)}</div>`; return; }
+    offers.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  const byGeo = {}; offers.forEach(o => { (byGeo[(o.geo || '').toUpperCase()] = byGeo[(o.geo || '').toUpperCase()] || []).push(o); });
+  _rpMatches = items.map(it => {
+    const pool = byGeo[it.geo] || [];
+    let found;
+    if (rpAny(it.brand)) found = pool.filter(o => !it.src || (o.traffic_source || '').toLowerCase() === it.src.toLowerCase());
+    else { const k = rpBrandKey(it.brand); found = k ? pool.filter(o => rpBrandKey(o.brand) === k) : []; }
+    return { ...it, found };
+  });
+  rpRenderMatches();
+}
+function rpRenderMatches() {
+  const el = document.getElementById('rpMatches');
+  const hit = _rpMatches.filter(m => m.found.length && !rpAny(m.brand)).length;
+  document.getElementById('rpMatchSum').textContent = `— с совпадением: ${hit} из ${_rpMatches.filter(m => !rpAny(m.brand)).length}`;
+  el.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:12px">' + _rpMatches.map(m => {
+    const any = rpAny(m.brand);
+    const ask = `<span style="font-family:'IBM Plex Mono',monospace">${flagEmojiToImg(flagEmoji(m.geo))} ${esc(m.geo)} • <b>${esc(m.brand)}</b>${m.src ? ' • ' + esc(m.src) : ''}${m.type ? ' • ' + esc(m.type) : ''}</span>`;
+    let res;
+    if (any) res = `<span style="color:var(--text3)">${m.found.length ? 'активных в гео: ' + m.found.length : 'в гео активных нет'}</span>`;
+    else if (!m.found.length) res = `<span style="color:var(--text3)">нет в активных</span>`;
+    else res = m.found.slice(0, 6).map(o => {
+      const srcOk = !m.src || (o.traffic_source || '').toLowerCase() === m.src.toLowerCase();
+      return `<div style="padding:1px 0"><span style="color:#10b981">✓ есть</span> · ${esc(o.partner || '—')} · ${esc(o.rate || '—')} · <span style="color:${srcOk ? 'var(--text2)' : '#f59e0b'}">${esc(o.traffic_source || '—')}</span>${o.game_type ? ' · ' + esc(o.game_type) : ''}${o.partner_type === 'Direct' ? ' · <span style="color:var(--accent)">Direct</span>' : ''}</div>`;
+    }).join('') + (m.found.length > 6 ? `<div style="color:var(--text3)">…ещё ${m.found.length - 6}</div>` : '');
+    return `<tr style="border-top:0.5px solid var(--border)"><td style="padding:7px 8px 7px 0;vertical-align:top;white-space:nowrap">${ask}</td><td style="padding:7px 0;vertical-align:top">${res}</td></tr>`;
+  }).join('') + '</table>';
+}
+
+async function rpSave() {
+  const partner = (document.getElementById('rpPartner').value || '').trim();
+  const raw = (document.getElementById('rpRaw').value || '').trim();
+  const notes = (document.getElementById('rpOut').value || '').trim();
+  if (!partner) { showToast('Укажи, от кого запрос', 'error'); return; }
+  if (!raw && !notes) { showToast('Нечего сохранять', 'error'); return; }
+  const btn = document.getElementById('rpSaveBtn'); btn.disabled = true;
+  const { error } = await sb.from('requests').insert({
+    title: partner, received_at: new Date().toISOString().split('T')[0],
+    raw_text: raw || null, notes: notes || null, status: 'new', project: currentProject
+  });
+  btn.disabled = false;
+  if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
+  showToast('Запрос добавлен в «Запросы»', 'success');
+  ['rpRaw', 'rpOut'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('rpMatchBox').style.display = 'none'; _rpMatches = [];
+  updateRequestsBadge();
+}
+
 const PAGE_TITLES = {
   offers: 'Офферы', direct: 'Direct', partners: 'Партнёры', requests: 'Запросы',
-  deliveries: 'Выдачи', mailing: 'Рассылка', tasks: 'Таксы', stats: 'Стата', settings: 'Настройки',
+  deliveries: 'Выдачи', mailing: 'Рассылка', reqparse: 'Парсинг запросов', tasks: 'Таксы', stats: 'Стата', settings: 'Настройки',
 };
 
 function switchPage(page) {
   if (page === 'stats' && !isAdmin) return;
   if (page === 'direct' && !isAdmin) return;
+  if (page === 'reqparse' && !isAdmin) return;
   if (page === 'tasks' && hideTasks) return;
   currentPage = page;
   document.title = PAGE_TITLES[page] || 'OfferBase';
   history.replaceState(null, '', '#' + page); // remembers the tab across a page refresh
-  ['offers','direct','partners','requests','settings','deliveries','tasks','stats','mailing'].forEach(x => {
+  ['offers','direct','partners','requests','settings','deliveries','tasks','stats','mailing','reqparse'].forEach(x => {
     const el = document.getElementById('lnav-'+x);
     if (el) el.classList.toggle('active', x === page);
   });
@@ -7715,6 +7871,7 @@ function switchPage(page) {
   document.getElementById('settingsPage').style.display = 'none';
   document.getElementById('deliveriesPage').style.display = 'none';
   document.getElementById('mailingPage').style.display = 'none';
+  document.getElementById('reqparsePage').style.display = 'none';
   const tasksSec = document.getElementById('tasksPage');
   if (tasksSec) tasksSec.style.display = 'none';
   const statsSec = document.getElementById('statsPage');
@@ -7750,6 +7907,9 @@ function switchPage(page) {
   } else if (page === 'deliveries') {
     document.getElementById('deliveriesPage').style.display = 'flex';
     loadDeliveries();
+  } else if (page === 'reqparse') {
+    document.getElementById('reqparsePage').style.display = 'flex';
+    rpOpen();
   } else if (page === 'mailing') {
     document.getElementById('mailingPage').style.display = 'flex';
     openMailingPage();
@@ -8956,6 +9116,38 @@ function showToast(msg,type='success') {
 </div>
 
 <!-- ── MAILING PAGE (desktop): build a bundle, copy it, remember what was already sent ── -->
+<div id="reqparsePage" style="display:none;flex-direction:column;flex:1;overflow:hidden">
+  <div class="topbar">
+    <span class="logo"><i class="ti ti-wand"></i>Парсинг запросов</span>
+    <div class="topbar-right"><span style="font-size:11px;color:var(--text3);font-family:'IBM Plex Mono',monospace">видно только админу</span></div>
+  </div>
+  <div style="flex:1;display:flex;gap:16px;padding:16px 24px;overflow:hidden;min-height:0">
+    <div style="width:480px;flex-shrink:0;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding-right:6px">
+      <div class="ml-box"><div class="ml-h">От кого запрос (партнёр)</div>
+        <input class="form-input" id="rpPartner" list="rpPartnersList" autocomplete="off" placeholder="Название партнёра / команды..." style="font-size:13px"><datalist id="rpPartnersList"></datalist></div>
+      <div class="ml-box"><div class="ml-h">Текст запроса <span class="ml-sub">— как прислали</span></div>
+        <textarea class="form-input" id="rpRaw" placeholder="Вставь сообщение партнёра..." style="width:100%;min-height:220px;resize:vertical;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.5"></textarea>
+        <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
+          <button class="btn btn-primary" id="rpParseBtn" onclick="rpParse()"><i class="ti ti-sparkles"></i>Распознать</button>
+          <span id="rpParseState" style="font-size:11px;color:var(--text3)"></span></div></div>
+      <div class="ml-box"><div class="ml-h" style="cursor:pointer" onclick="rpTogglePrompt()">Схема парсинга (промпт) <span class="ml-sub" id="rpPromptArrow">— показать</span></div>
+        <div id="rpPromptWrap" style="display:none">
+          <textarea class="form-input" id="rpPrompt" style="width:100%;min-height:260px;resize:vertical;font-family:'IBM Plex Mono',monospace;font-size:11.5px;line-height:1.5"></textarea>
+          <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+            <button class="btn btn-ghost" onclick="rpSavePrompt()"><i class="ti ti-device-floppy"></i>Сохранить схему</button>
+            <button class="btn btn-ghost" onclick="rpResetPrompt()">Сбросить к стандартной</button>
+            <span id="rpPromptState" style="font-size:11px;color:var(--text3)"></span></div></div></div>
+    </div>
+    <div style="flex:1;min-width:0;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding-right:6px">
+      <div class="ml-box"><div class="ml-h">Новый формат <span class="ml-sub">— можно поправить руками, затем «Проверить совпадения»</span></div>
+        <textarea class="form-input" id="rpOut" placeholder="Здесь появится результат распознавания: ГЕО • Бренды • Источник • Тип игры • Комментарий" style="width:100%;min-height:150px;resize:vertical;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.55"></textarea>
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button class="btn btn-ghost" onclick="rpMatch()"><i class="ti ti-search"></i>Проверить совпадения</button>
+          <button class="btn btn-primary" id="rpSaveBtn" onclick="rpSave()" style="margin-left:auto"><i class="ti ti-inbox"></i>Добавить в запросы</button></div></div>
+      <div class="ml-box" id="rpMatchBox" style="display:none"><div class="ml-h">Совпадения с активными офферами <span class="ml-sub" id="rpMatchSum"></span></div><div id="rpMatches"></div></div>
+    </div>
+  </div>
+</div>
 <div id="mailingPage" style="display:none;flex-direction:column;flex:1;overflow:hidden">
   <div class="topbar">
     <span class="logo"><i class="ti ti-send"></i>Рассылка</span>
