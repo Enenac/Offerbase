@@ -7702,15 +7702,17 @@ async function mlResetSent() {
 // Raw partner message -> AI -> lines "ГЕО • Бренды • Источник • Тип игры • Комментарий" -> match against
 // active offers -> saved as one row in `requests` (title = partner, raw_text = original, notes = these lines).
 const RP_DEFAULT_PROMPT = `Ты помогаешь менеджеру по офферам. На вход — сырое сообщение партнёра с запросом оффера(ов).
-Приведи его к строгому формату — по одной строке на каждую группу одинаковых гео/источника/типа игры:
-ГЕО • Бренд1, Бренд2 • Источник • Тип игры • Комментарий
+Приведи его к строгому формату — по одной строке на каждую группу одинаковых гео/источника/подхода, ВСЕГДА 7 полей через « • »:
+ГЕО • Бренды • Источник • Подход • Ставка • Другая информация • Партнёр
 Правила:
 - ГЕО — двухбуквенные коды ISO через пробел (AR CO, IT). Страны словами переведи в коды (Италия → IT, Великобритания → UK). Без флагов-эмодзи.
-- Бренды — через запятую, в том виде как написал партнёр (домены оставляй как есть). Если брендов нет (просят подборку гео) — поставь «любые».
-- Источник: FB, PPC, ASO, SEO, UAC, TT, Push, SMS, Email и т.п. (фб → FB, гугл → PPC). Если не указан — просто опусти это поле.
-- Тип игры: Slots / Mix / Crash. Если не указан — опусти поле.
-- Комментарий — любые условия (ставка, капа, KPI, «срочно») коротко, если есть.
-- Ничего не выдумывай, не добавляй пояснений.`;
+- Бренды — через запятую, как написал партнёр (домены оставляй как есть). Если брендов нет — «-».
+- Источник: FB, PPC, ASO, SEO, UAC, TT, Push, SMS, Email и т.п. (фб → FB, гугл → PPC). Если не указан — «-».
+- Подход: Slots / Mix / Crash (или другой вид, если он указан). Если не указан — «-».
+- Ставка — как написал (например 150 EUR). Если нет — «-».
+- Другая информация — капа, KPI, условия, «срочно» и т.п. коротко. Если нет — «-».
+- Партнёр — название партнёра/команды, от которого пришёл запрос (если указано в тексте или в строке «Партнёр:»). Если неизвестно — «-».
+- Пустое поле всегда «-», количество полей всегда 7. Ничего не выдумывай, без пояснений.`;
 const rpPromptKey = () => 'reqparse_prompt:' + currentProject;
 let _rpMatches = [];
 
@@ -7754,7 +7756,8 @@ async function rpParse() {
   const btn = document.getElementById('rpParseBtn'), st = document.getElementById('rpParseState');
   btn.disabled = true; st.textContent = 'Распознаю…';
   try {
-    const res = await aiCall(prompt, text);
+    const pn = (document.getElementById('rpPartner').value || '').trim();
+    const res = await aiCall(prompt, (pn ? 'Партнёр: ' + pn + '\n\n' : '') + text);
     if (!res) throw new Error('пустой ответ');
     document.getElementById('rpOut').value = res.split('\n').map(l => l.trimEnd()).join('\n').trim();
     st.textContent = '';
@@ -7763,23 +7766,21 @@ async function rpParse() {
   finally { btn.disabled = false; }
 }
 
-// "AR CO • casinoplata.zone, 21.com • FB • Slots • коммент" -> [{geo, brand, src, type, note}] (one per geo × brand)
+// "AR CO • casinoplata.zone, 21.com • FB • Slots • 150 EUR • срочно • Партнёр" -> [{geo, brand, src, type, rate, note, partner}] (one per geo × brand)
 function rpParseLines(text) {
   const out = [];
+  const clean = x => { x = (x || '').trim(); return /^[-—–]+$/.test(x) ? '' : x; };
   (text || '').split('\n').forEach(line => {
     const l = line.replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '').trim();
     if (!l) return;
-    const parts = l.split(/\s*[•·]\s*/).map(x => x.trim()).filter(x => x !== '');
+    const parts = l.split(/\s*[•·]\s*/).map(clean);
     if (parts.length < 2) return;
     const geos = (parts[0].match(/\b[A-Za-z]{2}\b/g) || []).map(g => g.toUpperCase());
     if (!geos.length) return;
-    const brands = parts[1].split(/\s*,\s*/).map(b => b.trim()).filter(Boolean);
-    const rest = parts.slice(2);
-    const SRC = /^(fb|ppc|aso|seo|uac|tt|tiktok|push|sms|email|e-mail|inapp|in-app|tg|reddit|asa|native|ads?|google|meta)\b/i;
-    const TYPE = /^(slots?|mix|crash|casino|sportsbook|cross|chicken)/i;
-    let src = '', type = '', note = [];
-    rest.forEach(x => { if (!src && SRC.test(x)) src = x; else if (!type && TYPE.test(x)) type = x; else note.push(x); });
-    geos.forEach(geo => brands.forEach(brand => out.push({ geo, brand, src, type, note: note.join(' • ') })));
+    let brands = parts[1].split(/\s*,\s*/).map(b => b.trim()).filter(Boolean);
+    if (!brands.length) brands = ['любые'];
+    const [, , src = '', type = '', rate = '', note = '', partner = ''] = parts;
+    geos.forEach(geo => brands.forEach(brand => out.push({ geo, brand, src, type, rate, note, partner })));
   });
   return out;
 }
@@ -7816,7 +7817,7 @@ function rpRenderMatches() {
   document.getElementById('rpMatchSum').textContent = `— с совпадением: ${hit} из ${_rpMatches.filter(m => !rpAny(m.brand)).length}`;
   el.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:12px">' + _rpMatches.map(m => {
     const any = rpAny(m.brand);
-    const ask = `<span style="font-family:'IBM Plex Mono',monospace">${flagEmojiToImg(flagEmoji(m.geo))} ${esc(m.geo)} • <b>${esc(m.brand)}</b>${m.src ? ' • ' + esc(m.src) : ''}${m.type ? ' • ' + esc(m.type) : ''}</span>`;
+    const ask = `<span style="font-family:'IBM Plex Mono',monospace">${flagEmojiToImg(flagEmoji(m.geo))} ${esc(m.geo)} • <b>${esc(m.brand)}</b>${m.src ? ' • ' + esc(m.src) : ''}${m.type ? ' • ' + esc(m.type) : ''}${m.rate ? ' • ' + esc(m.rate) : ''}</span>`;
     let res;
     if (any) res = `<span style="color:var(--text3)">${m.found.length ? 'активных в гео: ' + m.found.length : 'в гео активных нет'}</span>`;
     else if (!m.found.length) res = `<span style="color:var(--text3)">нет в активных</span>`;
@@ -7829,7 +7830,8 @@ function rpRenderMatches() {
 }
 
 async function rpSave() {
-  const partner = (document.getElementById('rpPartner').value || '').trim();
+  let partner = (document.getElementById('rpPartner').value || '').trim();
+  if (!partner) { const p = (rpParseLines(document.getElementById('rpOut').value)[0] || {}).partner; if (p) { partner = p; document.getElementById('rpPartner').value = p; } }
   const raw = (document.getElementById('rpRaw').value || '').trim();
   const notes = (document.getElementById('rpOut').value || '').trim();
   if (!partner) { showToast('Укажи, от кого запрос', 'error'); return; }
@@ -9124,7 +9126,7 @@ function showToast(msg,type='success') {
   <div style="flex:1;display:flex;gap:16px;padding:16px 24px;overflow:hidden;min-height:0">
     <div style="width:480px;flex-shrink:0;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding-right:6px">
       <div class="ml-box"><div class="ml-h">От кого запрос (партнёр)</div>
-        <input class="form-input" id="rpPartner" list="rpPartnersList" autocomplete="off" placeholder="Название партнёра / команды..." style="font-size:13px"><datalist id="rpPartnersList"></datalist></div>
+        <input class="form-input" id="rpPartner" list="rpPartnersList" autocomplete="off" placeholder="Название партнёра / команды (или возьму из результата)..." style="font-size:13px"><datalist id="rpPartnersList"></datalist></div>
       <div class="ml-box"><div class="ml-h">Текст запроса <span class="ml-sub">— как прислали</span></div>
         <textarea class="form-input" id="rpRaw" placeholder="Вставь сообщение партнёра..." style="width:100%;min-height:220px;resize:vertical;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.5"></textarea>
         <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
@@ -9140,7 +9142,7 @@ function showToast(msg,type='success') {
     </div>
     <div style="flex:1;min-width:0;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding-right:6px">
       <div class="ml-box"><div class="ml-h">Новый формат <span class="ml-sub">— можно поправить руками, затем «Проверить совпадения»</span></div>
-        <textarea class="form-input" id="rpOut" placeholder="Здесь появится результат распознавания: ГЕО • Бренды • Источник • Тип игры • Комментарий" style="width:100%;min-height:150px;resize:vertical;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.55"></textarea>
+        <textarea class="form-input" id="rpOut" placeholder="ГЕО • Бренды • Источник • Подход • Ставка • Другая информация • Партнёр" style="width:100%;min-height:150px;resize:vertical;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.55"></textarea>
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
           <button class="btn btn-ghost" onclick="rpMatch()"><i class="ti ti-search"></i>Проверить совпадения</button>
           <button class="btn btn-primary" id="rpSaveBtn" onclick="rpSave()" style="margin-left:auto"><i class="ti ti-inbox"></i>Добавить в запросы</button></div></div>
