@@ -7711,7 +7711,7 @@ const RP_DEFAULT_PROMPT = `Ты помогаешь менеджеру по оф�
 - Подход: Slots / Mix / Crash (или другой вид, если он указан). Если не указан — «-».
 - Ставка — как написал (например 150 EUR). Если нет — «-».
 - Другая информация — капа, KPI, условия, «срочно» и т.п. коротко. Если нет — «-».
-- Партнёр — название партнёра/команды, от которого пришёл запрос (если указано в тексте или в строке «Партнёр:»). Если неизвестно — «-».
+- Партнёр — название партнёра/команды, от которого пришёл запрос. В тексте может быть несколько запросов от разных партнёров — разбери каждый отдельно и у каждой строки укажи своего партнёра (из текста или из строки «Партнёр:» в начале). Если неизвестно — «-».
 - Пустое поле всегда «-», количество полей всегда 7. Ничего не выдумывай, без пояснений.`;
 const rpPromptKey = () => 'reqparse_prompt:' + currentProject;
 let _rpMatches = [];
@@ -7817,7 +7817,7 @@ function rpRenderMatches() {
   document.getElementById('rpMatchSum').textContent = `— с совпадением: ${hit} из ${_rpMatches.filter(m => !rpAny(m.brand)).length}`;
   el.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:12px">' + _rpMatches.map(m => {
     const any = rpAny(m.brand);
-    const ask = `<span style="font-family:'IBM Plex Mono',monospace">${flagEmojiToImg(flagEmoji(m.geo))} ${esc(m.geo)} • <b>${esc(m.brand)}</b>${m.src ? ' • ' + esc(m.src) : ''}${m.type ? ' • ' + esc(m.type) : ''}${m.rate ? ' • ' + esc(m.rate) : ''}</span>`;
+    const ask = `<span style="font-family:'IBM Plex Mono',monospace">${flagEmojiToImg(flagEmoji(m.geo))} ${esc(m.geo)} • <b>${esc(m.brand)}</b>${m.src ? ' • ' + esc(m.src) : ''}${m.type ? ' • ' + esc(m.type) : ''}${m.rate ? ' • ' + esc(m.rate) : ''}${m.partner ? ' <span style="color:var(--text3)">← ' + esc(m.partner) + '</span>' : ''}</span>`;
     let res;
     if (any) res = `<span style="color:var(--text3)">${m.found.length ? 'активных в гео: ' + m.found.length : 'в гео активных нет'}</span>`;
     else if (!m.found.length) res = `<span style="color:var(--text3)">нет в активных</span>`;
@@ -7830,23 +7830,38 @@ function rpRenderMatches() {
 }
 
 async function rpSave() {
-  let partner = (document.getElementById('rpPartner').value || '').trim();
-  if (!partner) { const p = (rpParseLines(document.getElementById('rpOut').value)[0] || {}).partner; if (p) { partner = p; document.getElementById('rpPartner').value = p; } }
+  const def = (document.getElementById('rpPartner').value || '').trim();
   const raw = (document.getElementById('rpRaw').value || '').trim();
-  const notes = (document.getElementById('rpOut').value || '').trim();
-  if (!partner) { showToast('Укажи, от кого запрос', 'error'); return; }
-  if (!raw && !notes) { showToast('Нечего сохранять', 'error'); return; }
-  const btn = document.getElementById('rpSaveBtn'); btn.disabled = true;
-  const { error } = await sb.from('requests').insert({
-    title: partner, received_at: new Date().toISOString().split('T')[0],
-    raw_text: raw || null, notes: notes || null, status: 'new', project: currentProject
+  const outText = (document.getElementById('rpOut').value || '').trim();
+  if (!outText) { showToast('Сначала нажми «Распознать»', 'error'); return; }
+  // lines -> one request per partner (partner = 7th field of the line, else the default from the field above)
+  const groups = new Map(); let noPartner = 0;
+  outText.split('\n').forEach(line => {
+    const l = line.replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '').trim();
+    if (!l) return;
+    const parts = l.split(/\s*[•·]\s*/).map(x => /^[-—–]+$/.test(x.trim()) ? '' : x.trim());
+    if (parts.length < 2 || !/\b[A-Za-z]{2}\b/.test(parts[0])) return;
+    const p = parts[6] || def;
+    if (!p) { noPartner++; return; }
+    if (!groups.has(p)) groups.set(p, []);
+    groups.get(p).push(line.trim());
   });
+  if (noPartner) { showToast(`У ${noPartner} строк нет партнёра — впиши его в 7-е поле или в поле «От кого»`, 'error'); return; }
+  if (!groups.size) { showToast('Не нашёл строк формата «ГЕО • Бренды • …»', 'error'); return; }
+  const today = new Date().toISOString().split('T')[0];
+  const rows = [...groups.entries()].map(([title, lines]) => ({
+    title, received_at: today, raw_text: (groups.size === 1 && raw) ? raw : lines.join('\n'),
+    notes: lines.join('\n'), status: 'new', project: currentProject
+  }));
+  const btn = document.getElementById('rpSaveBtn'); btn.disabled = true;
+  const { error } = await sb.from('requests').insert(rows);
   btn.disabled = false;
   if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
-  showToast('Запрос добавлен в «Запросы»', 'success');
+  showToast(`Добавлено запросов: ${rows.length} (${rows.map(r => r.title).join(', ')})`, 'success');
   ['rpRaw', 'rpOut'].forEach(id => document.getElementById(id).value = '');
   document.getElementById('rpMatchBox').style.display = 'none'; _rpMatches = [];
   updateRequestsBadge();
+  if (typeof loadRequests === 'function') loadRequests();
 }
 
 const PAGE_TITLES = {
@@ -9125,9 +9140,9 @@ function showToast(msg,type='success') {
   </div>
   <div style="flex:1;display:flex;gap:16px;padding:16px 24px;overflow:hidden;min-height:0">
     <div style="width:480px;flex-shrink:0;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding-right:6px">
-      <div class="ml-box"><div class="ml-h">От кого запрос (партнёр)</div>
+      <div class="ml-box"><div class="ml-h">От кого запрос <span class="ml-sub">— по умолчанию, если партнёр не указан в тексте</span></div>
         <input class="form-input" id="rpPartner" list="rpPartnersList" autocomplete="off" placeholder="Название партнёра / команды (или возьму из результата)..." style="font-size:13px"><datalist id="rpPartnersList"></datalist></div>
-      <div class="ml-box"><div class="ml-h">Текст запроса <span class="ml-sub">— как прислали</span></div>
+      <div class="ml-box"><div class="ml-h">Запросы <span class="ml-sub">— вставь один или сразу много, как прислали</span></div>
         <textarea class="form-input" id="rpRaw" placeholder="Вставь сообщение партнёра..." style="width:100%;min-height:220px;resize:vertical;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.5"></textarea>
         <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
           <button class="btn btn-primary" id="rpParseBtn" onclick="rpParse()"><i class="ti ti-sparkles"></i>Распознать</button>
@@ -9145,7 +9160,7 @@ function showToast(msg,type='success') {
         <textarea class="form-input" id="rpOut" placeholder="ГЕО • Бренды • Источник • Подход • Ставка • Другая информация • Партнёр" style="width:100%;min-height:150px;resize:vertical;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.55"></textarea>
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
           <button class="btn btn-ghost" onclick="rpMatch()"><i class="ti ti-search"></i>Проверить совпадения</button>
-          <button class="btn btn-primary" id="rpSaveBtn" onclick="rpSave()" style="margin-left:auto"><i class="ti ti-inbox"></i>Добавить в запросы</button></div></div>
+          <button class="btn btn-primary" id="rpSaveBtn" onclick="rpSave()" style="margin-left:auto"><i class="ti ti-device-floppy"></i>Сохранить в базу запросов</button></div></div>
       <div class="ml-box" id="rpMatchBox" style="display:none"><div class="ml-h">Совпадения с активными офферами <span class="ml-sub" id="rpMatchSum"></span></div><div id="rpMatches"></div></div>
     </div>
   </div>
