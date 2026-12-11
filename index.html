@@ -7617,7 +7617,7 @@ async function mlBuild() {
 }
 
 // the built mailing is re-rendered from _mlAll whenever a partner chip is toggled (hidden partners' offers drop out)
-let _mlAll = null;
+let _mlAll = null, _mlMarginOff = false;
 const _mlHide = new Set();
 function mlRender() {
   if (!_mlAll) return;
@@ -7635,7 +7635,7 @@ function mlRender() {
     total += ents.length;
     blocks.push((g.name ? g.name + '\n' : '') + bundleEntriesToText(ents, true, true));
   });
-  _mlRows = ordered; _mlBuilt = true;
+  _mlRows = ordered; _mlBuilt = true; _mlMarginOff = !bundleApplyMargin; // text reflects the margin setting at build time
   mlRenderPartners(all);
   document.getElementById('mlText').value = blocks.join('\n\n');
   document.getElementById('mlCount').textContent = `${total} оффер(ов)` + (skipped ? ` · уже отправлено, пропущено: ${skipped}` : '') + (cutMin ? ` · ниже минимума: ${cutMin}` : '') + (exN ? ` · без партнёров: ${exN}` : '') + (_mlHide.size ? ` · скрыто партнёров: ${_mlHide.size}` : '');
@@ -7666,6 +7666,7 @@ function mlCopyPartners() {
 async function mlCopy(mark) {
   const text = document.getElementById('mlText').value.trim();
   if (!text) { showToast('Сначала собери рассылку', 'error'); return; }
+  if ((!bundleApplyMargin || _mlMarginOff) && !confirm('⚠ Маржа НЕ вычтена из ставок!\n\nЕсли отправить такую рассылку, вы не заработаете на ней.\n\nОК — всё равно скопировать\nОтмена — вернуться (поставь галочку «Вычитать маржу» и собери рассылку заново)')) return;
   try { await navigator.clipboard.writeText(text); } catch (_) { showToast('Не удалось скопировать', 'error'); return; }
   if (!mark) { showToast('Скопировано (без отметки)', 'success'); return; }
   if (!_mlBuilt || !_mlRows.length) { showToast('Скопировано', 'success'); return; }
