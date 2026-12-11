@@ -6367,6 +6367,7 @@ function renderDeliveries() {
           <td class="del-date-cell" onclick="startEditDeliveryDate('${d.id}', event)" title="Изменить дату добавления" style="color:var(--text3);font-family:'IBM Plex Mono',monospace;font-size:10px;cursor:pointer">${createdStr}</td>
           <td>
             <div style="display:flex;gap:4px">
+              <button class="act-btn" onclick="openDupDelivery('${d.id}')" title="Дублировать для другой команды"><i class="ti ti-copy"></i></button>
               <button class="act-btn" onclick="openEditDelivery('${d.id}')" title="Редактировать"><i class="ti ti-edit"></i></button>
               <button class="act-btn danger" onclick="deleteDelivery('${d.id}')" title="Удалить"><i class="ti ti-trash"></i></button>
             </div>
@@ -6643,6 +6644,50 @@ async function updateDelivery() {
   if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
   document.getElementById('editDeliveryOverlay').classList.add('hidden');
   showToast('Выдача обновлена', 'success');
+  await loadDeliveries();
+}
+
+// Same offer to another team ("кто первый запустится"): copies the delivery, only the partner changes
+let _dupDelId = null;
+function openDupDelivery(id) {
+  const d = allDeliveries.find(x => x.id === id); if (!d) return;
+  _dupDelId = id;
+  fillDelPartnersList();
+  let ov = document.getElementById('dupDelOverlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'dupDelOverlay'; ov.className = 'modal-overlay hidden';
+    ov.onclick = e => { if (e.target === ov) ov.classList.add('hidden'); };
+    ov.innerHTML = `<div class="modal" style="max-width:460px"><div class="modal-header"><span class="modal-title"><i class="ti ti-copy"></i> Дублировать выдачу</span><button class="icon-btn" onclick="document.getElementById('dupDelOverlay').classList.add('hidden')"><i class="ti ti-x"></i></button></div>
+      <div class="modal-body" style="padding:16px 20px">
+        <div id="dupDelInfo" style="font-size:13px;color:var(--text2);margin-bottom:12px;font-weight:500"></div>
+        <div class="form-group"><label class="form-label">Кому ещё выдаём</label>
+          <input class="form-input" id="dupDelPartner" list="delPartnersList" autocomplete="off" placeholder="Название команды (можно несколько через запятую)" onkeydown="if(event.key==='Enter'){event.preventDefault();saveDupDelivery();}"></div>
+        <div style="font-size:11px;color:var(--text3)">Скопируется всё (оффер, источник, суммы, капа), статус будет «Новый запрос».</div>
+      </div>
+      <div class="modal-footer" style="padding:12px 20px;display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn btn-ghost" onclick="document.getElementById('dupDelOverlay').classList.add('hidden')">Отмена</button>
+        <button class="btn btn-primary" id="dupDelSave" onclick="saveDupDelivery()"><i class="ti ti-copy"></i>Дублировать</button></div></div>`;
+    document.body.appendChild(ov);
+  }
+  document.getElementById('dupDelInfo').textContent = deliveryOfferLabel(d).replace(/<[^>]+>/g, '') + (d.partner ? '  ·  сейчас: ' + d.partner : '');
+  document.getElementById('dupDelPartner').value = '';
+  ov.classList.remove('hidden');
+  setTimeout(() => document.getElementById('dupDelPartner').focus(), 50);
+}
+async function saveDupDelivery() {
+  const d = allDeliveries.find(x => x.id === _dupDelId); if (!d) return;
+  const names = (document.getElementById('dupDelPartner').value || '').split(',').map(x => x.trim()).filter(Boolean);
+  if (!names.length) { showToast('Укажи, кому выдаём', 'error'); return; }
+  const btn = document.getElementById('dupDelSave'); btn.disabled = true;
+  const base = { ...d };
+  ['id', 'created_at', 'updated_at', 'comment', 'remind_at'].forEach(k => delete base[k]);
+  const rows = names.map(n => ({ ...base, partner: n, status: 'waiting_link' }));
+  const { error } = await sb.from('deliveries').insert(rows);
+  btn.disabled = false;
+  if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
+  document.getElementById('dupDelOverlay').classList.add('hidden');
+  showToast(`Выдача продублирована: ${names.join(', ')}`, 'success');
   await loadDeliveries();
 }
 
