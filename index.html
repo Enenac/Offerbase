@@ -7666,7 +7666,7 @@ function mlCopyPartners() {
 async function mlCopy(mark) {
   const text = document.getElementById('mlText').value.trim();
   if (!text) { showToast('Сначала собери рассылку', 'error'); return; }
-  if ((!bundleApplyMargin || _mlMarginOff) && !confirm('⚠ Маржа НЕ вычтена из ставок!\n\nЕсли отправить такую рассылку, вы не заработаете на ней.\n\nОК — всё равно скопировать\nОтмена — вернуться (поставь галочку «Вычитать маржу» и собери рассылку заново)')) return;
+  if ((!bundleApplyMargin || _mlMarginOff) && !confirm('⚠ Маржа не вычтена из ставок')) return;
   try { await navigator.clipboard.writeText(text); } catch (_) { showToast('Не удалось скопировать', 'error'); return; }
   if (!mark) { showToast('Скопировано (без отметки)', 'success'); return; }
   if (!_mlBuilt || !_mlRows.length) { showToast('Скопировано', 'success'); return; }
