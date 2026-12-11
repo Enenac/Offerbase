@@ -7763,6 +7763,7 @@ const rpPromptKey = () => 'reqparse_prompt:' + currentProject;
 let _rpMatches = [];
 
 async function rpOpen() {
+  rpLoadDb();
   const dl = document.getElementById('rpPartnersList');
   if (dl && !dl.dataset.filled) {
     let names = (allPartners || []).map(p => (p.name || '').trim()).filter(Boolean);
@@ -7833,28 +7834,32 @@ function rpParseLines(text) {
 const rpBrandKey = b => (b || '').toLowerCase().replace(/\.(com|net|org|bet|io|co|zone|casino|games?|app|win|club)\b/g, '').replace(/[^a-z0-9а-я]/g, '');
 const rpAny = b => /^(люб|any|все|подборка)/i.test((b || '').trim());
 
-async function rpMatch() {
-  const items = rpParseLines(document.getElementById('rpOut').value);
-  const box = document.getElementById('rpMatchBox'), el = document.getElementById('rpMatches');
-  if (!items.length) { box.style.display = 'none'; showToast('Не нашёл строк формата «ГЕО • Бренды • …»', 'error'); return; }
-  box.style.display = ''; el.innerHTML = '<div style="color:var(--text3);font-size:12px">Ищу совпадения…</div>';
+async function rpFindMatches(items) {
   const geos = [...new Set(items.map(i => i.geo))];
   const offers = [];
-  for (let p = 0; p < 20; p++) {
+  for (let p = 0; p < 20 && geos.length; p++) {
     const { data, error } = await sb.from('offers').select('id,partner,brand,geo,rate,traffic_source,game_type,received_at,partner_type')
       .eq('project', currentProject).eq('status', 'active').in('geo', geos).order('id').range(p * 1000, p * 1000 + 999);
-    if (error) { el.innerHTML = `<div style="color:var(--red);font-size:12px">Ошибка: ${esc(error.message)}</div>`; return; }
+    if (error) throw error;
     offers.push(...(data || []));
     if (!data || data.length < 1000) break;
   }
   const byGeo = {}; offers.forEach(o => { (byGeo[(o.geo || '').toUpperCase()] = byGeo[(o.geo || '').toUpperCase()] || []).push(o); });
-  _rpMatches = items.map(it => {
+  return items.map(it => {
     const pool = byGeo[it.geo] || [];
     let found;
     if (rpAny(it.brand)) found = pool.filter(o => !it.src || (o.traffic_source || '').toLowerCase() === it.src.toLowerCase());
     else { const k = rpBrandKey(it.brand); found = k ? pool.filter(o => rpBrandKey(o.brand) === k) : []; }
     return { ...it, found };
   });
+}
+async function rpMatch() {
+  const items = rpParseLines(document.getElementById('rpOut').value);
+  const box = document.getElementById('rpMatchBox'), el = document.getElementById('rpMatches');
+  if (!items.length) { box.style.display = 'none'; showToast('Не нашёл строк формата «ГЕО • Бренды • …»', 'error'); return; }
+  box.style.display = ''; el.innerHTML = '<div style="color:var(--text3);font-size:12px">Ищу совпадения…</div>';
+  try { _rpMatches = await rpFindMatches(items); }
+  catch (e) { el.innerHTML = `<div style="color:var(--red);font-size:12px">Ошибка: ${esc(e.message)}</div>`; return; }
   rpRenderMatches();
 }
 function rpRenderMatches() {
@@ -7880,34 +7885,81 @@ async function rpSave() {
   const raw = (document.getElementById('rpRaw').value || '').trim();
   const outText = (document.getElementById('rpOut').value || '').trim();
   if (!outText) { showToast('Сначала нажми «Распознать»', 'error'); return; }
-  // lines -> one request per partner (partner = 7th field of the line, else the default from the field above)
-  const groups = new Map(); let noPartner = 0;
-  outText.split('\n').forEach(line => {
-    const l = line.replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '').trim();
-    if (!l) return;
-    const parts = l.split(/\s*[•·]\s*/).map(x => /^[-—–]+$/.test(x.trim()) ? '' : x.trim());
-    if (parts.length < 2 || !/\b[A-Za-z]{2}\b/.test(parts[0])) return;
-    const p = parts[6] || def;
-    if (!p) { noPartner++; return; }
-    if (!groups.has(p)) groups.set(p, []);
-    groups.get(p).push(line.trim());
-  });
-  if (noPartner) { showToast(`У ${noPartner} строк нет партнёра — впиши его в 7-е поле или в поле «От кого»`, 'error'); return; }
-  if (!groups.size) { showToast('Не нашёл строк формата «ГЕО • Бренды • …»', 'error'); return; }
-  const today = new Date().toISOString().split('T')[0];
-  const rows = [...groups.entries()].map(([title, lines]) => ({
-    title, received_at: today, raw_text: (groups.size === 1 && raw) ? raw : lines.join('\n'),
-    notes: lines.join('\n'), status: 'new', project: currentProject
+  const items = rpParseLines(outText);
+  if (!items.length) { showToast('Не нашёл строк формата «ГЕО • Бренды • …»', 'error'); return; }
+  const noP = items.filter(i => !i.partner && !def).length;
+  if (noP) { showToast(`У ${noP} позиций нет партнёра — впиши его в 7-е поле или в «От кого запрос»`, 'error'); return; }
+  const batch = 'b' + Date.now().toString(36);
+  const rows = items.map(i => ({
+    project: currentProject, partner: i.partner || def, geo: i.geo, brand: i.brand === 'любые' ? null : i.brand,
+    source: i.src || null, approach: i.type || null, rate: i.rate || null, other: i.note || null,
+    raw_text: raw || null, batch
   }));
   const btn = document.getElementById('rpSaveBtn'); btn.disabled = true;
-  const { error } = await sb.from('requests').insert(rows);
+  const { error } = await sb.from('parsed_requests').insert(rows);
   btn.disabled = false;
-  if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
-  showToast(`Добавлено запросов: ${rows.length} (${rows.map(r => r.title).join(', ')})`, 'success');
+  if (error) { rpTableMissing(error); return; }
+  showToast(`Сохранено в твою базу: ${rows.length}`, 'success');
   ['rpRaw', 'rpOut'].forEach(id => document.getElementById(id).value = '');
   document.getElementById('rpMatchBox').style.display = 'none'; _rpMatches = [];
-  updateRequestsBadge();
-  if (typeof loadRequests === 'function') loadRequests();
+  rpLoadDb();
+}
+function rpTableMissing(error) {
+  if (/parsed_requests|relation|does not exist|schema cache/i.test(error.message || '')) {
+    prompt('Нужно один раз создать таблицу. Скопируй SQL и выполни в Supabase → SQL Editor:', RP_SQL);
+  } else showToast('Ошибка: ' + error.message, 'error');
+}
+const RP_SQL = "create table if not exists parsed_requests (id uuid primary key default gen_random_uuid(), project text, partner text, geo text, brand text, source text, approach text, rate text, other text, raw_text text, batch text, status text default 'new', created_at timestamptz default now()); create index if not exists parsed_requests_project_idx on parsed_requests (project, created_at desc); alter table parsed_requests enable row level security; create policy \"parsed_requests all\" on parsed_requests for all using (true) with check (true);";
+
+// ── your own base of parsed requests (separate from «Запросы», nothing goes to the Telegram bot) ──
+let _rpDb = [];
+async function rpLoadDb() {
+  const el = document.getElementById('rpDb'); if (!el) return;
+  const { data, error } = await sb.from('parsed_requests').select('*').eq('project', currentProject).order('created_at', { ascending: false }).limit(2000);
+  if (error) {
+    el.innerHTML = `<div style="font-size:12px;color:var(--text3)">Таблица ещё не создана. <a href="#" onclick="rpTableMissing({message:'parsed_requests'});return false" style="color:var(--accent)">Показать SQL</a></div>`;
+    return;
+  }
+  _rpDb = data || [];
+  const sel = document.getElementById('rpDbPartner'), cur = sel.value;
+  sel.innerHTML = '<option value="">Все партнёры</option>' + [...new Set(_rpDb.map(r => r.partner).filter(Boolean))].sort((a, b) => a.localeCompare(b)).map(p => `<option ${p === cur ? 'selected' : ''}>${esc(p)}</option>`).join('');
+  rpDbMatch();
+}
+async function rpDbMatch() {
+  // matches with active offers for everything in the base (one pass, by geo)
+  try {
+    const m = await rpFindMatches(_rpDb.map(r => ({ id: r.id, geo: (r.geo || '').toUpperCase(), brand: r.brand || 'любые', src: r.source || '' })));
+    const byId = {}; m.forEach(x => { byId[x.id] = x.found; });
+    _rpDb.forEach(r => { r._found = byId[r.id] || []; });
+  } catch (_) {}
+  rpDbRender();
+}
+function rpDbRender() {
+  const el = document.getElementById('rpDb');
+  const q = (document.getElementById('rpDbSearch').value || '').toLowerCase();
+  const pf = document.getElementById('rpDbPartner').value;
+  const onlyHit = document.getElementById('rpDbHit').checked;
+  const rows = _rpDb.filter(r => (!pf || r.partner === pf) && (!onlyHit || (r._found && r._found.length && r.brand)) &&
+    (!q || [r.geo, r.brand, r.partner, r.source, r.rate, r.other].some(x => (x || '').toLowerCase().includes(q))));
+  document.getElementById('rpDbCount').textContent = `— ${rows.length} из ${_rpDb.length}`;
+  if (!rows.length) { el.innerHTML = '<div style="font-size:12px;color:var(--text3)">Пока пусто</div>'; return; }
+  el.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--text3);font-size:10px;text-transform:uppercase;text-align:left"><th style="padding:4px 6px">Дата</th><th>ГЕО</th><th>Бренд</th><th>Источник</th><th>Подход</th><th>Ставка</th><th>Другое</th><th>Партнёр</th><th>У нас</th><th></th></tr></thead><tbody>' + rows.map(r => {
+    const f = r._found || [];
+    const hit = r.brand && f.length ? f.slice(0, 3).map(o => `<div style="color:#10b981;white-space:nowrap">✓ ${esc(o.partner || '')} · ${esc(o.rate || '')}</div>`).join('') + (f.length > 3 ? `<div style="color:var(--text3)">+${f.length - 3}</div>` : '') : '<span style="color:var(--text3)">—</span>';
+    const dt = r.created_at ? new Date(r.created_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) : '';
+    return `<tr style="border-top:0.5px solid var(--border)"><td style="padding:6px;color:var(--text3);white-space:nowrap">${dt}</td><td style="white-space:nowrap">${flagEmojiToImg(flagEmoji(r.geo))} ${esc(r.geo || '')}</td><td style="font-weight:500">${esc(r.brand || 'любые')}</td><td>${esc(r.source || '')}</td><td>${esc(r.approach || '')}</td><td style="white-space:nowrap">${esc(r.rate || '')}</td><td style="max-width:220px;color:var(--text2)">${esc(r.other || '')}</td><td>${esc(r.partner || '')}</td><td>${hit}</td><td><button class="act-btn danger" onclick="rpDbDelete('${r.id}')" title="Удалить"><i class="ti ti-trash"></i></button></td></tr>`;
+  }).join('') + '</tbody></table>';
+}
+async function rpDbDelete(id) {
+  const { error } = await sb.from('parsed_requests').delete().eq('id', id);
+  if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
+  _rpDb = _rpDb.filter(r => r.id !== id); rpDbRender();
+}
+async function rpDbClear() {
+  if (!_rpDb.length || !confirm(`Удалить ВСЮ твою базу парсинга (${_rpDb.length} шт.)? Это нельзя отменить.`)) return;
+  const { error } = await sb.from('parsed_requests').delete().eq('project', currentProject);
+  if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
+  _rpDb = []; rpDbRender();
 }
 
 const PAGE_TITLES = {
@@ -9206,8 +9258,15 @@ function showToast(msg,type='success') {
         <textarea class="form-input" id="rpOut" placeholder="ГЕО • Бренды • Источник • Подход • Ставка • Другая информация • Партнёр" style="width:100%;min-height:150px;resize:vertical;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.55"></textarea>
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
           <button class="btn btn-ghost" onclick="rpMatch()"><i class="ti ti-search"></i>Проверить совпадения</button>
-          <button class="btn btn-primary" id="rpSaveBtn" onclick="rpSave()" style="margin-left:auto"><i class="ti ti-device-floppy"></i>Сохранить в базу запросов</button></div></div>
+          <button class="btn btn-primary" id="rpSaveBtn" onclick="rpSave()" style="margin-left:auto"><i class="ti ti-device-floppy"></i>Сохранить в мою базу</button></div></div>
       <div class="ml-box" id="rpMatchBox" style="display:none"><div class="ml-h">Совпадения с активными офферами <span class="ml-sub" id="rpMatchSum"></span></div><div id="rpMatches"></div></div>
+      <div class="ml-box"><div class="ml-h">Моя база запросов <span class="ml-sub" id="rpDbCount"></span> <span class="ml-sub">— отдельно от «Запросов», в Telegram не уходит</span></div>
+        <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center">
+          <input class="form-input" id="rpDbSearch" placeholder="Поиск: гео, бренд, партнёр..." oninput="rpDbRender()" style="max-width:240px;font-size:12px">
+          <select class="form-input" id="rpDbPartner" onchange="rpDbRender()" style="max-width:200px;font-size:12px"></select>
+          <label class="ml-chk"><input type="checkbox" id="rpDbHit" onchange="rpDbRender()" style="accent-color:var(--accent)">Только с совпадением</label>
+          <button class="btn btn-ghost" onclick="rpDbClear()" style="margin-left:auto;font-size:11px;color:var(--red)"><i class="ti ti-trash"></i>Очистить</button></div>
+        <div id="rpDb"></div></div>
     </div>
   </div>
 </div>
