@@ -7748,18 +7748,22 @@ async function mlResetSent() {
 // ── Парсинг запросов (admin only) ──────────────────────────────────────────────
 // Raw partner message -> AI -> lines "ГЕО • Бренды • Источник • Тип игры • Комментарий" -> match against
 // active offers -> saved as one row in `requests` (title = partner, raw_text = original, notes = these lines).
-const RP_DEFAULT_PROMPT = `Ты помогаешь менеджеру по офферам. На вход — сырое сообщение партнёра с запросом оффера(ов).
-Приведи его к строгому формату — по одной строке на каждую группу одинаковых гео/источника/подхода, ВСЕГДА 7 полей через « • »:
+const RP_DEFAULT_PROMPT = `Ты помогаешь менеджеру по офферам (схема v4). На вход — сырое сообщение партнёра с запросом оффера(ов).
+Приведи его к строгому формату — по одной строке на каждую комбинацию, ВСЕГДА 7 полей через « • »:
 ГЕО • Бренды • Источник • Подход • Ставка • Другая информация • Партнёр
 Правила:
 - ГЕО — двухбуквенные коды ISO через пробел (AR CO, IT). Страны словами переведи в коды (Италия → IT, Великобритания → UK). Без флагов-эмодзи.
+- КРИТИЧНО: условия (источники, подходы, ставки), которые стоят ПЕРЕД списком гео или в общей шапке, относятся КО ВСЕМ перечисленным гео. Гео из одного списка НЕ делятся между условиями. Если условий несколько (например «FB слот, ASO»), делай по отдельной строке на КАЖДОЕ условие, и в каждой строке — ВСЕ гео списка.
+  Пример: «FB слот, ASO. Испания, Германия, Италия, Польша» →
+  ES DE IT PL • - • FB • Slots • - • - • Партнёр
+  ES DE IT PL • - • ASO • - • - • - • Партнёр
 - Бренды — через запятую, как написал партнёр (домены оставляй как есть). Если брендов нет — «-».
 - Источник: FB, PPC, ASO, SEO, UAC, TT, Push, SMS, Email и т.п. (фб → FB, гугл → PPC). Если не указан — «-».
-- Подход: Slots / Mix / Crash (или другой вид, если он указан). Если не указан — «-».
+- Подход: Slots / Mix / Crash (слот → Slots) или другой вид, если указан. Если не указан — «-». «FB слот» = источник FB + подход Slots.
 - Ставка — как написал (например 150 EUR). Если нет — «-».
 - Другая информация — капа, KPI, условия, «срочно» и т.п. коротко. Если нет — «-».
 - Партнёр — название партнёра/команды, от которого пришёл запрос. В тексте может быть несколько запросов от разных партнёров — разбери каждый отдельно и у каждой строки укажи своего партнёра (из текста или из строки «Партнёр:» в начале). Если неизвестно — «-».
-- Пустое поле всегда «-», количество полей всегда 7. Ничего не выдумывай, без пояснений.`;
+- Пустое поле всегда «-», количество полей всегда 7. Ничего не выдумывай, ничего не теряй (каждое гео и каждое условие из текста должно попасть в результат), без пояснений.`;
 const rpPromptKey = () => 'reqparse_prompt:' + currentProject;
 let _rpMatches = [];
 
@@ -7768,10 +7772,10 @@ let _rpMatches = [];
 async function rpGetPrompt() {
   try {
     const { data } = await sb.from('app_settings').select('value').eq('key', rpPromptKey()).maybeSingle();
-    if (data && data.value && typeof data.value.prompt === 'string' && data.value.prompt.trim()) return data.value.prompt;
+    if (data && data.value && typeof data.value.prompt === 'string' && data.value.prompt.trim() && /схема v4/.test(data.value.prompt)) return data.value.prompt;
   } catch (_) {}
-  try { const p = localStorage.getItem(rpPromptKey()); if (p && p.trim()) return p; } catch (_) {}
-  return RP_DEFAULT_PROMPT;
+  try { const p = localStorage.getItem(rpPromptKey()); if (p && p.trim() && /схема v4/.test(p)) return p; } catch (_) {}
+  return RP_DEFAULT_PROMPT; // older saved versions (no «схема v4») are superseded
 }
 function rpStripDashes(text) {
   return (text || '').split('\n').map(line => {
@@ -7847,6 +7851,7 @@ async function rpOpen() {
       const { data } = await sb.from('app_settings').select('value').eq('key', rpPromptKey()).maybeSingle();
       if (data && data.value && typeof data.value.prompt === 'string' && data.value.prompt.trim()) ta.value = data.value.prompt;
     } catch (_) {}
+    if (!/схема v4/.test(ta.value)) ta.value = RP_DEFAULT_PROMPT;
   }
 }
 function rpTogglePrompt() {
@@ -8033,10 +8038,58 @@ function rpReviewRender() {
       <div style="display:flex;gap:8px;align-items:flex-start;margin-bottom:8px">
         <div style="flex:1;min-width:0"><div style="font-size:11px;color:var(--text3);margin-bottom:2px">Как прислали · ${esc(rs[0].partner || '')}</div>
           <div style="font-size:12px;color:var(--text2);white-space:pre-wrap;max-height:90px;overflow-y:auto;font-family:'IBM Plex Mono',monospace">${esc(raw)}</div></div>
-        <button class="btn btn-primary" onclick="rpConfirm('${esc(k)}')" style="font-size:11px;padding:5px 10px;white-space:nowrap"><i class="ti ti-check"></i>Подтвердить</button></div>
+        <div style="display:flex;flex-direction:column;gap:4px"><button class="btn btn-primary" onclick="rpConfirm('${esc(k)}')" style="font-size:11px;padding:5px 10px;white-space:nowrap"><i class="ti ti-check"></i>Подтвердить</button>
+          <button class="btn btn-ghost" onclick="rpReparse('${esc(k)}')" style="font-size:11px;padding:4px 10px;white-space:nowrap" title="Разобрать исходный текст заново (по текущей схеме)"><i class="ti ti-refresh"></i>Заново</button></div></div>
       ${rs.map(r => `<div style="display:flex;gap:4px;margin-bottom:4px;align-items:center">${RP_COLS.map(([f, ph, w]) => `<input class="ml-inp" value="${esc(r[f] || '')}" placeholder="${ph}" title="${ph}" style="width:${w}px;flex:${f === 'other' ? 1 : 'none'}" onchange="rpEditCell('${r.id}','${f}',this.value)">`).join('')}<button class="act-btn danger" onclick="rpDbDelete('${r.id}')" title="Удалить строку"><i class="ti ti-trash"></i></button></div>`).join('')}
+      <div style="display:flex;gap:6px;margin-top:6px"><button class="btn btn-ghost" onclick="rpAddRow('${esc(k)}')" style="font-size:11px;padding:3px 9px"><i class="ti ti-plus"></i>Строка</button>
+        <button class="btn btn-ghost" onclick="rpTextEdit('${esc(k)}')" style="font-size:11px;padding:3px 9px"><i class="ti ti-edit"></i>Править текстом</button></div>
     </div>`;
   }).join('') + (groups.size > 1 ? `<button class="btn btn-ghost" onclick="rpConfirmAll()" style="font-size:12px"><i class="ti ti-checks"></i>Подтвердить все</button>` : '');
+}
+async function rpReplaceGroup(batch, items, base) {
+  const old = _rpDb.filter(r => (r.batch || r.id) === batch && r.status === 'review').map(r => r.id);
+  const rows = items.map(i => ({ project: currentProject, partner: i.partner || base.partner || null, geo: i.geo, brand: (i.brand && i.brand !== 'любые') ? i.brand : null,
+    source: i.src || null, approach: i.type || null, rate: i.rate || null, other: i.note || null, raw_text: base.raw_text || null, batch, status: 'review' }));
+  if (rows.length) { const { error } = await sb.from('parsed_requests').insert(rows); if (error) { showToast('Ошибка: ' + error.message, 'error'); return false; } }
+  if (old.length) await sb.from('parsed_requests').delete().in('id', old);
+  await rpLoadDb(); return true;
+}
+async function rpReparse(batch) {
+  const rs = _rpDb.filter(r => (r.batch || r.id) === batch && r.status === 'review'); if (!rs.length) return;
+  const raw = (rs[0].raw_text || '').trim(); if (!raw) { showToast('Нет исходного текста', 'error'); return; }
+  showToast('Разбираю заново…', 'success');
+  try {
+    const res = await aiCall(await rpGetPrompt(), 'Партнёр: ' + (rs[0].partner || '') + '\n\n' + raw);
+    const items = rpParseLines(res);
+    if (!items.length) { showToast('ИИ ничего не нашёл — правь вручную', 'error'); return; }
+    await rpReplaceGroup(batch, items, rs[0]);
+  } catch (e) { showToast('Ошибка: ' + e.message, 'error'); }
+}
+async function rpAddRow(batch) {
+  const rs = _rpDb.filter(r => (r.batch || r.id) === batch); if (!rs.length) return;
+  const { error } = await sb.from('parsed_requests').insert({ project: currentProject, partner: rs[0].partner, geo: '', raw_text: rs[0].raw_text, batch, status: 'review' });
+  if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
+  await rpLoadDb();
+}
+function rpTextEdit(batch) {
+  const rs = _rpDb.filter(r => (r.batch || r.id) === batch && r.status === 'review'); if (!rs.length) return;
+  const cur = rs.map(r => [r.geo, r.brand || '-', r.source || '-', r.approach || '-', r.rate || '-', r.other || '-', r.partner || '-'].join(' • ')).join('\n');
+  let ov = document.getElementById('rpTxtOverlay');
+  if (!ov) {
+    ov = document.createElement('div'); ov.id = 'rpTxtOverlay'; ov.className = 'modal-overlay hidden';
+    ov.innerHTML = `<div class="modal" style="max-width:760px"><div class="modal-header"><span class="modal-title"><i class="ti ti-edit"></i> Править текстом</span><button class="icon-btn" onclick="document.getElementById('rpTxtOverlay').classList.add('hidden')"><i class="ti ti-x"></i></button></div>
+      <div class="modal-body" style="padding:16px 20px"><div style="font-size:11px;color:var(--text3);margin-bottom:8px">ГЕО • Бренды • Источник • Подход • Ставка • Другая информация • Партнёр (пустое — «-»). По одной строке на комбинацию; несколько гео — через пробел.</div>
+        <textarea id="rpTxtArea" class="form-input" style="width:100%;min-height:220px;font-family:'IBM Plex Mono',monospace;font-size:12px;line-height:1.55"></textarea></div>
+      <div class="modal-footer"><button class="btn btn-ghost" onclick="document.getElementById('rpTxtOverlay').classList.add('hidden')">Отмена</button><button class="btn btn-primary" id="rpTxtApply">Применить</button></div></div>`;
+    document.body.appendChild(ov);
+  }
+  document.getElementById('rpTxtArea').value = cur;
+  document.getElementById('rpTxtApply').onclick = async () => {
+    const items = rpParseLines(document.getElementById('rpTxtArea').value);
+    if (!items.length) { showToast('Не нашёл строк формата «ГЕО • Бренды • …»', 'error'); return; }
+    if (await rpReplaceGroup(batch, items, rs[0])) ov.classList.add('hidden');
+  };
+  ov.classList.remove('hidden');
 }
 async function rpEditCell(id, field, val) {
   const v = (val || '').trim() || null;
