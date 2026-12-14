@@ -7793,10 +7793,10 @@ async function rpAutoOnCreate(reqId, title, raw) {
     }
     const items = rpParseLines(res);
     if (items.length) {
-      const batch = 'a' + Date.now().toString(36);
+      const batch = 'r:' + reqId; // linked to the request; waits for the admin's check
       const rows = items.map(i => ({
         project: currentProject, partner: i.partner || title || null, geo: i.geo, brand: i.brand === 'любые' ? null : i.brand,
-        source: i.src || null, approach: i.type || null, rate: i.rate || null, other: i.note || null, raw_text: text, batch
+        source: i.src || null, approach: i.type || null, rate: i.rate || null, other: i.note || null, raw_text: text, batch, status: 'review'
       }));
       const { error } = await sb.from('parsed_requests').insert(rows);
       if (error) console.error('parsed_requests insert:', error.message);
@@ -7960,7 +7960,7 @@ async function rpSave() {
   const rows = items.map(i => ({
     project: currentProject, partner: i.partner || def, geo: i.geo, brand: i.brand === 'любые' ? null : i.brand,
     source: i.src || null, approach: i.type || null, rate: i.rate || null, other: i.note || null,
-    raw_text: raw || null, batch
+    raw_text: raw || null, batch, status: 'ok'
   }));
   const btn = document.getElementById('rpSaveBtn'); btn.disabled = true;
   const { error } = await sb.from('parsed_requests').insert(rows);
@@ -8006,9 +8006,10 @@ function rpDbRender() {
   const q = (document.getElementById('rpDbSearch').value || '').toLowerCase();
   const pf = document.getElementById('rpDbPartner').value;
   const onlyHit = document.getElementById('rpDbHit').checked;
-  const rows = _rpDb.filter(r => (!pf || r.partner === pf) && (!onlyHit || (r._found && r._found.length)) &&
+  rpReviewRender();
+  const rows = _rpDb.filter(r => r.status !== 'review' && (!pf || r.partner === pf) && (!onlyHit || (r._found && r._found.length)) &&
     (!q || [r.geo, r.brand, r.partner, r.source, r.rate, r.other].some(x => (x || '').toLowerCase().includes(q))));
-  document.getElementById('rpDbCount').textContent = `— ${rows.length} из ${_rpDb.length}`;
+  document.getElementById('rpDbCount').textContent = `— ${rows.length} из ${_rpDb.filter(r => r.status !== 'review').length}`;
   if (!rows.length) { el.innerHTML = '<div style="font-size:12px;color:var(--text3)">Пока пусто</div>'; return; }
   el.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--text3);font-size:10px;text-transform:uppercase;text-align:left"><th style="padding:4px 6px">Дата</th><th>ГЕО</th><th>Бренд</th><th>Источник</th><th>Подход</th><th>Ставка</th><th>Другое</th><th>Партнёр</th><th>У нас</th><th></th></tr></thead><tbody>' + rows.map(r => {
     const f = r._found || [];
@@ -8016,6 +8017,50 @@ function rpDbRender() {
     const dt = r.created_at ? new Date(r.created_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) : '';
     return `<tr style="border-top:0.5px solid var(--border)"><td style="padding:6px;color:var(--text3);white-space:nowrap">${dt}</td><td style="white-space:nowrap">${flagEmojiToImg(flagEmoji(r.geo))} ${esc(r.geo || '')}</td><td style="font-weight:500">${esc(r.brand || 'любые')}</td><td>${esc(r.source || '')}</td><td>${esc(r.approach || '')}</td><td style="white-space:nowrap">${esc(r.rate || '')}</td><td style="max-width:220px;color:var(--text2)">${esc(r.other || '')}</td><td>${esc(r.partner || '')}</td><td>${hit}</td><td><button class="act-btn danger" onclick="rpDbDelete('${r.id}')" title="Удалить"><i class="ti ti-trash"></i></button></td></tr>`;
   }).join('') + '</tbody></table>';
+}
+const RP_COLS = [['geo', 'ГЕО', 54], ['brand', 'Бренд', 120], ['source', 'Источник', 62], ['approach', 'Подход', 62], ['rate', 'Ставка', 76], ['other', 'Другое', 150], ['partner', 'Партнёр', 110]];
+function rpRowLine(r) { return [r.geo, r.brand, r.source, r.approach, r.rate, r.other, r.partner].map(x => (x || '').trim()).filter(Boolean).join(' • '); }
+function rpReviewRender() {
+  const rows = _rpDb.filter(r => r.status === 'review');
+  const box = document.getElementById('rpReviewBox'); if (!box) return;
+  box.style.display = rows.length ? '' : 'none';
+  document.getElementById('rpReviewCount').textContent = rows.length ? `— ${rows.length}` : '';
+  const groups = new Map();
+  rows.forEach(r => { const k = r.batch || r.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+  document.getElementById('rpReview').innerHTML = [...groups.entries()].map(([k, rs]) => {
+    const raw = (rs[0].raw_text || '').trim();
+    return `<div style="border:0.5px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:10px;background:var(--bg3)">
+      <div style="display:flex;gap:8px;align-items:flex-start;margin-bottom:8px">
+        <div style="flex:1;min-width:0"><div style="font-size:11px;color:var(--text3);margin-bottom:2px">Как прислали · ${esc(rs[0].partner || '')}</div>
+          <div style="font-size:12px;color:var(--text2);white-space:pre-wrap;max-height:90px;overflow-y:auto;font-family:'IBM Plex Mono',monospace">${esc(raw)}</div></div>
+        <button class="btn btn-primary" onclick="rpConfirm('${esc(k)}')" style="font-size:11px;padding:5px 10px;white-space:nowrap"><i class="ti ti-check"></i>Подтвердить</button></div>
+      ${rs.map(r => `<div style="display:flex;gap:4px;margin-bottom:4px;align-items:center">${RP_COLS.map(([f, ph, w]) => `<input class="ml-inp" value="${esc(r[f] || '')}" placeholder="${ph}" title="${ph}" style="width:${w}px;flex:${f === 'other' ? 1 : 'none'}" onchange="rpEditCell('${r.id}','${f}',this.value)">`).join('')}<button class="act-btn danger" onclick="rpDbDelete('${r.id}')" title="Удалить строку"><i class="ti ti-trash"></i></button></div>`).join('')}
+    </div>`;
+  }).join('') + (groups.size > 1 ? `<button class="btn btn-ghost" onclick="rpConfirmAll()" style="font-size:12px"><i class="ti ti-checks"></i>Подтвердить все</button>` : '');
+}
+async function rpEditCell(id, field, val) {
+  const v = (val || '').trim() || null;
+  const { error } = await sb.from('parsed_requests').update({ [field]: v }).eq('id', id);
+  if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
+  const row = _rpDb.find(x => x.id === id); if (row) row[field] = v;
+}
+// confirming a request: rows become part of the base, and the request's «Новый формат» is rewritten from the corrected rows
+async function rpConfirm(batch) {
+  const rows = _rpDb.filter(r => (r.batch || r.id) === batch && r.status === 'review'); if (!rows.length) return;
+  const { error } = await sb.from('parsed_requests').update({ status: 'ok' }).in('id', rows.map(r => r.id));
+  if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
+  rows.forEach(r => { r.status = 'ok'; });
+  if (/^r:/.test(batch)) {
+    const reqId = batch.slice(2);
+    const notes = _rpDb.filter(r => r.batch === batch).map(rpRowLine).join('\n');
+    if (notes) await sb.from('requests').update({ notes }).eq('id', reqId);
+  }
+  showToast('Подтверждено', 'success');
+  rpDbRender();
+}
+async function rpConfirmAll() {
+  const keys = [...new Set(_rpDb.filter(r => r.status === 'review').map(r => r.batch || r.id))];
+  for (const k of keys) await rpConfirm(k);
 }
 async function rpDbDelete(id) {
   const { error } = await sb.from('parsed_requests').delete().eq('id', id);
@@ -9327,6 +9372,8 @@ function showToast(msg,type='success') {
           <button class="btn btn-ghost" onclick="rpMatch()"><i class="ti ti-search"></i>Проверить совпадения</button>
           <button class="btn btn-primary" id="rpSaveBtn" onclick="rpSave()" style="margin-left:auto"><i class="ti ti-device-floppy"></i>Сохранить в мою базу</button></div></div>
       <div class="ml-box" id="rpMatchBox" style="display:none"><div class="ml-h">Совпадения с активными офферами <span class="ml-sub" id="rpMatchSum"></span></div><div id="rpMatches"></div></div>
+      <div class="ml-box" id="rpReviewBox" style="display:none;border-color:rgba(245,158,11,0.5)"><div class="ml-h" style="color:#f59e0b">На проверке <span class="ml-sub" id="rpReviewCount"></span> <span class="ml-sub">— поправь поля, если ИИ ошибся, и подтверди</span></div>
+        <div id="rpReview"></div></div>
       <div class="ml-box"><div class="ml-h">Моя база запросов <span class="ml-sub" id="rpDbCount"></span> <span class="ml-sub">— отдельно от «Запросов», в Telegram не уходит</span></div>
         <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center">
           <input class="form-input" id="rpDbSearch" placeholder="Поиск: гео, бренд, партнёр..." oninput="rpDbRender()" style="max-width:240px;font-size:12px">
