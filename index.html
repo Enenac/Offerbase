@@ -1605,6 +1605,7 @@ function initApp() {
   initTasksRealtime();
   initDeliveriesRealtime();
   initRequestsRealtime();
+  if (isAdmin) { setTimeout(rpSweep, 6000); setInterval(rpSweep, 60000); }
   document.getElementById('searchInput').addEventListener('input', e => {
     searchQuery = e.target.value.toLowerCase();
     currentPage_offers = 0;
@@ -7805,6 +7806,29 @@ async function rpAutoOnCreate(reqId, title, raw) {
   } catch (e) { console.error('rpAutoOnCreate:', e); }
 }
 
+// Safety net: parsing at creation runs in the CREATOR's browser — if a manager has a stale page (or closes it),
+// nothing happens. The admin's open page therefore sweeps recent requests that still have no «Новый формат» and parses them.
+let _rpSweeping = false;
+async function rpSweep() {
+  if (!isAdmin || _rpSweeping || document.hidden) return;
+  _rpSweeping = true;
+  try {
+    let tried = []; try { tried = JSON.parse(localStorage.getItem('rpTried') || '[]'); } catch (_) {}
+    const since = new Date(Date.now() - 3 * 86400000).toISOString();
+    const { data, error } = await sb.from('requests').select('id,title,raw_text,notes,created_at')
+      .eq('project', currentProject).gte('created_at', since).or('notes.is.null,notes.eq.').order('created_at', { ascending: false }).limit(30);
+    if (error || !data) return;
+    const todo = data.filter(q => (q.raw_text || '').trim() && !tried.includes(q.id) && Date.now() - new Date(q.created_at).getTime() > 90000).slice(0, 5);
+    for (const q of todo) {
+      tried.push(q.id);
+      try { localStorage.setItem('rpTried', JSON.stringify(tried.slice(-300))); } catch (_) {}
+      await rpAutoOnCreate(q.id, q.title, q.raw_text);
+    }
+    if (todo.length && typeof loadRequests === 'function') loadRequests();
+    if (todo.length && currentPage === 'reqparse') rpLoadDb();
+  } finally { _rpSweeping = false; }
+}
+
 async function rpOpen() {
   rpLoadDb();
   const dl = document.getElementById('rpPartnersList');
@@ -7982,13 +8006,13 @@ function rpDbRender() {
   const q = (document.getElementById('rpDbSearch').value || '').toLowerCase();
   const pf = document.getElementById('rpDbPartner').value;
   const onlyHit = document.getElementById('rpDbHit').checked;
-  const rows = _rpDb.filter(r => (!pf || r.partner === pf) && (!onlyHit || (r._found && r._found.length && r.brand)) &&
+  const rows = _rpDb.filter(r => (!pf || r.partner === pf) && (!onlyHit || (r._found && r._found.length)) &&
     (!q || [r.geo, r.brand, r.partner, r.source, r.rate, r.other].some(x => (x || '').toLowerCase().includes(q))));
   document.getElementById('rpDbCount').textContent = `— ${rows.length} из ${_rpDb.length}`;
   if (!rows.length) { el.innerHTML = '<div style="font-size:12px;color:var(--text3)">Пока пусто</div>'; return; }
   el.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--text3);font-size:10px;text-transform:uppercase;text-align:left"><th style="padding:4px 6px">Дата</th><th>ГЕО</th><th>Бренд</th><th>Источник</th><th>Подход</th><th>Ставка</th><th>Другое</th><th>Партнёр</th><th>У нас</th><th></th></tr></thead><tbody>' + rows.map(r => {
     const f = r._found || [];
-    const hit = r.brand && f.length ? f.slice(0, 3).map(o => `<div style="color:#10b981;white-space:nowrap">✓ ${esc(o.partner || '')} · ${esc(o.rate || '')}</div>`).join('') + (f.length > 3 ? `<div style="color:var(--text3)">+${f.length - 3}</div>` : '') : '<span style="color:var(--text3)">—</span>';
+    const hit = !r.brand ? `<span style="color:${f.length ? '#10b981' : 'var(--text3)'};white-space:nowrap">подборка: ${f.length} оффер(ов)${r.source ? ' · ' + esc(r.source) : ''}</span>` : f.length ? f.slice(0, 3).map(o => `<div style="color:#10b981;white-space:nowrap">✓ ${esc(o.partner || '')} · ${esc(o.rate || '')}</div>`).join('') + (f.length > 3 ? `<div style="color:var(--text3)">+${f.length - 3}</div>` : '') : '<span style="color:var(--text3)">—</span>';
     const dt = r.created_at ? new Date(r.created_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) : '';
     return `<tr style="border-top:0.5px solid var(--border)"><td style="padding:6px;color:var(--text3);white-space:nowrap">${dt}</td><td style="white-space:nowrap">${flagEmojiToImg(flagEmoji(r.geo))} ${esc(r.geo || '')}</td><td style="font-weight:500">${esc(r.brand || 'любые')}</td><td>${esc(r.source || '')}</td><td>${esc(r.approach || '')}</td><td style="white-space:nowrap">${esc(r.rate || '')}</td><td style="max-width:220px;color:var(--text2)">${esc(r.other || '')}</td><td>${esc(r.partner || '')}</td><td>${hit}</td><td><button class="act-btn danger" onclick="rpDbDelete('${r.id}')" title="Удалить"><i class="ti ti-trash"></i></button></td></tr>`;
   }).join('') + '</tbody></table>';
