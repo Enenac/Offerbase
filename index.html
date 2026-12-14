@@ -7896,6 +7896,7 @@ function rpParseLines(text) {
     if (parts.length < 2) return;
     const geos = (parts[0].match(/\b[A-Za-z]{2}\b/g) || []).map(g => g.toUpperCase());
     if (!geos.length) return;
+    if (parts.length === 6) parts.splice(5, 0, ''); // model dropped one field: the last one is the partner
     let brands = parts[1].split(/\s*,\s*/).map(b => b.trim()).filter(Boolean);
     if (!brands.length) brands = ['любые'];
     const [, , src = '', type = '', rate = '', note = '', partner = ''] = parts;
