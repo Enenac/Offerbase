@@ -7748,7 +7748,7 @@ async function mlResetSent() {
 // ── Парсинг запросов (admin only) ──────────────────────────────────────────────
 // Raw partner message -> AI -> lines "ГЕО • Бренды • Источник • Тип игры • Комментарий" -> match against
 // active offers -> saved as one row in `requests` (title = partner, raw_text = original, notes = these lines).
-const RP_DEFAULT_PROMPT = `Ты помогаешь менеджеру по офферам (схема v4). На вход — сырое сообщение партнёра с запросом оффера(ов).
+const RP_DEFAULT_PROMPT = `Ты помогаешь менеджеру по офферам (схема v5). На вход — сырое сообщение партнёра с запросом оффера(ов).
 Приведи его к строгому формату — по одной строке на каждую комбинацию, ВСЕГДА 7 полей через « • »:
 ГЕО • Бренды • Источник • Подход • Ставка • Другая информация • Партнёр
 Правила:
@@ -7761,7 +7761,7 @@ const RP_DEFAULT_PROMPT = `Ты помогаешь менеджеру по оф�
 - Источник: FB, PPC, ASO, SEO, UAC, TT, Push, SMS, Email и т.п. (фб → FB, гугл → PPC). Если не указан — «-».
 - Подход: Slots / Mix / Crash (слот → Slots) или другой вид, если указан. Если не указан — «-». «FB слот» = источник FB + подход Slots.
 - Ставка — как написал (например 150 EUR). Если нет — «-».
-- Другая информация — капа, KPI, условия, «срочно» и т.п. коротко. Если нет — «-».
+- Другая информация — капа, KPI, условия, «срочно», «ставки от нас» и т.п. коротко. Общие условия из текста (не привязанные к конкретному гео) добавляй в это поле КАЖДОЙ строки. Если нет — «-».
 - Партнёр — название партнёра/команды, от которого пришёл запрос. В тексте может быть несколько запросов от разных партнёров — разбери каждый отдельно и у каждой строки укажи своего партнёра (из текста или из строки «Партнёр:» в начале). Если неизвестно — «-».
 - Пустое поле всегда «-», количество полей всегда 7. Ничего не выдумывай, ничего не теряй (каждое гео и каждое условие из текста должно попасть в результат), без пояснений.`;
 const rpPromptKey = () => 'reqparse_prompt:' + currentProject;
@@ -7772,10 +7772,10 @@ let _rpMatches = [];
 async function rpGetPrompt() {
   try {
     const { data } = await sb.from('app_settings').select('value').eq('key', rpPromptKey()).maybeSingle();
-    if (data && data.value && typeof data.value.prompt === 'string' && data.value.prompt.trim() && /схема v4/.test(data.value.prompt)) return data.value.prompt;
+    if (data && data.value && typeof data.value.prompt === 'string' && data.value.prompt.trim() && /схема v5/.test(data.value.prompt)) return data.value.prompt;
   } catch (_) {}
-  try { const p = localStorage.getItem(rpPromptKey()); if (p && p.trim() && /схема v4/.test(p)) return p; } catch (_) {}
-  return RP_DEFAULT_PROMPT; // older saved versions (no «схема v4») are superseded
+  try { const p = localStorage.getItem(rpPromptKey()); if (p && p.trim() && /схема v5/.test(p)) return p; } catch (_) {}
+  return RP_DEFAULT_PROMPT; // older saved versions (no «схема v5») are superseded
 }
 function rpStripDashes(text) {
   return (text || '').split('\n').map(line => {
@@ -7851,7 +7851,7 @@ async function rpOpen() {
       const { data } = await sb.from('app_settings').select('value').eq('key', rpPromptKey()).maybeSingle();
       if (data && data.value && typeof data.value.prompt === 'string' && data.value.prompt.trim()) ta.value = data.value.prompt;
     } catch (_) {}
-    if (!/схема v4/.test(ta.value)) ta.value = RP_DEFAULT_PROMPT;
+    if (!/схема v5/.test(ta.value)) ta.value = RP_DEFAULT_PROMPT;
   }
 }
 function rpTogglePrompt() {
