@@ -1375,7 +1375,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       showToast('Запрос сохранён', 'success');
       await loadRequests();
       if (typeof mSection !== 'undefined' && mSection === 'requests') renderMobileRequests();
-      // auto AI parse on create is switched off — processing is manual now (Запросы → «ИИ-обработка»)
+      rpAutoOnCreate(data && data.id, title, raw_text); // background: «Новый формат» + the admin's own base
     });
   }
 
@@ -4369,7 +4369,7 @@ async function saveNewRequest() {
   showToast('Запрос сохранён', 'success');
   await loadRequests();
   if (typeof mSection !== 'undefined' && mSection === 'requests') renderMobileRequests();
-  // auto AI parse on create is switched off — processing is manual now (Запросы → «ИИ-обработка»)
+  rpAutoOnCreate(data && data.id, title, raw_text); // background: «Новый формат» + the admin's own base
 }
 
 
@@ -7761,6 +7761,49 @@ const RP_DEFAULT_PROMPT = `Ты помогаешь менеджеру по оф�
 - Пустое поле всегда «-», количество полей всегда 7. Ничего не выдумывай, без пояснений.`;
 const rpPromptKey = () => 'reqparse_prompt:' + currentProject;
 let _rpMatches = [];
+
+// Every new request (desktop or phone) is parsed with the saved «Схема парсинга»: the result goes into the request's
+// «Новый формат» WITHOUT dashes for empty fields, and the same items land in the admin's own base (parsed_requests).
+async function rpGetPrompt() {
+  try {
+    const { data } = await sb.from('app_settings').select('value').eq('key', rpPromptKey()).maybeSingle();
+    if (data && data.value && typeof data.value.prompt === 'string' && data.value.prompt.trim()) return data.value.prompt;
+  } catch (_) {}
+  try { const p = localStorage.getItem(rpPromptKey()); if (p && p.trim()) return p; } catch (_) {}
+  return RP_DEFAULT_PROMPT;
+}
+function rpStripDashes(text) {
+  return (text || '').split('\n').map(line => {
+    const parts = line.split(/\s*[•·]\s*/).map(x => x.trim()).filter(x => x && !/^[-—–]+$/.test(x));
+    return parts.join(' • ');
+  }).filter(Boolean).join('\n');
+}
+async function rpAutoOnCreate(reqId, title, raw) {
+  const text = (raw || '').trim();
+  if (!reqId || !text) return;
+  try {
+    const prompt = await rpGetPrompt();
+    const res = await aiCall(prompt, 'Партнёр: ' + (title || '') + '\n\n' + text);
+    if (!res) return;
+    const notes = rpStripDashes(res);
+    if (notes) {
+      const { error } = await sb.from('requests').update({ notes }).eq('id', reqId);
+      if (!error) { const q = allRequests.find(x => x.id === reqId); if (q) q.notes = notes; }
+    }
+    const items = rpParseLines(res);
+    if (items.length) {
+      const batch = 'a' + Date.now().toString(36);
+      const rows = items.map(i => ({
+        project: currentProject, partner: i.partner || title || null, geo: i.geo, brand: i.brand === 'любые' ? null : i.brand,
+        source: i.src || null, approach: i.type || null, rate: i.rate || null, other: i.note || null, raw_text: text, batch
+      }));
+      const { error } = await sb.from('parsed_requests').insert(rows);
+      if (error) console.error('parsed_requests insert:', error.message);
+    }
+    if (typeof renderRequests === 'function' && currentPage === 'requests') renderRequests();
+    if (typeof mSection !== 'undefined' && mSection === 'requests' && typeof renderMobileRequests === 'function') renderMobileRequests();
+  } catch (e) { console.error('rpAutoOnCreate:', e); }
+}
 
 async function rpOpen() {
   rpLoadDb();
