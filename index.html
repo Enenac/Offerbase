@@ -8017,12 +8017,25 @@ function rpDbRender() {
     (!q || [r.geo, r.brand, r.partner, r.source, r.rate, r.other].some(x => (x || '').toLowerCase().includes(q))));
   document.getElementById('rpDbCount').textContent = `— ${rows.length} из ${_rpDb.filter(r => r.status !== 'review').length}`;
   if (!rows.length) { el.innerHTML = '<div style="font-size:12px;color:var(--text3)">Пока пусто</div>'; return; }
-  el.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--text3);font-size:10px;text-transform:uppercase;text-align:left"><th style="padding:4px 6px">Дата</th><th>ГЕО</th><th>Бренд</th><th>Источник</th><th>Подход</th><th>Ставка</th><th>Другое</th><th>Партнёр</th><th>У нас</th><th></th></tr></thead><tbody>' + rows.map(r => {
+  const rowHtml = r => {
     const f = r._found || [];
     const hit = !r.brand ? `<span style="color:${f.length ? '#10b981' : 'var(--text3)'};white-space:nowrap">подборка: ${f.length} оффер(ов)${r.source ? ' · ' + esc(r.source) : ''}</span>` : f.length ? f.slice(0, 3).map(o => `<div style="color:#10b981;white-space:nowrap">✓ ${esc(o.partner || '')} · ${esc(o.rate || '')}</div>`).join('') + (f.length > 3 ? `<div style="color:var(--text3)">+${f.length - 3}</div>` : '') : '<span style="color:var(--text3)">—</span>';
     const dt = r.created_at ? new Date(r.created_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) : '';
     return `<tr style="border-top:0.5px solid var(--border)"><td style="padding:6px;color:var(--text3);white-space:nowrap">${dt}</td><td style="white-space:nowrap">${flagEmojiToImg(flagEmoji(r.geo))} ${esc(r.geo || '')}</td><td style="font-weight:500">${esc(r.brand || 'любые')}</td><td>${esc(r.source || '')}</td><td>${esc(r.approach || '')}</td><td style="white-space:nowrap">${esc(r.rate || '')}</td><td style="max-width:220px;color:var(--text2)">${esc(r.other || '')}</td><td>${esc(r.partner || '')}</td><td>${hit}</td><td><button class="act-btn danger" onclick="rpDbDelete('${r.id}')" title="Удалить"><i class="ti ti-trash"></i></button></td></tr>`;
-  }).join('') + '</tbody></table>';
+  };
+  // one block per request (batch): header "partner · date · N офферов" + its rows
+  const groups = new Map();
+  rows.forEach(r => { const k = r.batch || r.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+  const plural = n => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'оффер' : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20)) ? 'оффера' : 'офферов'}`;
+  let num = groups.size;
+  const body = [...groups.values()].map(rs => {
+    const first = rs[0];
+    const dt = first.created_at ? new Date(first.created_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    const raw = (first.raw_text || '').trim().replace(/\s+/g, ' ');
+    const head = `<tr style="background:var(--bg3)"><td colspan="10" style="padding:7px 8px;border-top:1px solid var(--border2)"><span style="font-weight:600;color:var(--text1)">Запрос ${num--}</span> <span style="color:var(--text2)">· ${esc(first.partner || '')}</span> <span style="color:var(--text3)">· ${dt}</span> <span style="background:var(--accent-bg);color:var(--accent);border-radius:10px;padding:1px 8px;font-size:11px;margin-left:4px">${plural(rs.length)}</span>${raw ? `<div style="font-size:11px;color:var(--text3);margin-top:3px;max-width:900px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(raw)}">${esc(raw)}</div>` : ''}</td></tr>`;
+    return head + rs.map(rowHtml).join('');
+  }).join('');
+    el.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--text3);font-size:10px;text-transform:uppercase;text-align:left"><th style="padding:4px 6px">Дата</th><th>ГЕО</th><th>Бренд</th><th>Источник</th><th>Подход</th><th>Ставка</th><th>Другое</th><th>Партнёр</th><th>У нас</th><th></th></tr></thead><tbody>' + body + '</tbody></table>';
 }
 const RP_COLS = [['geo', 'ГЕО', 54], ['brand', 'Бренд', 120], ['source', 'Источник', 62], ['approach', 'Подход', 62], ['rate', 'Ставка', 76], ['other', 'Другое', 150], ['partner', 'Партнёр', 110]];
 function rpRowLine(r) { return [r.geo, r.brand, r.source, r.approach, r.rate, r.other, r.partner].map(x => (x || '').trim()).filter(Boolean).join(' • '); }
@@ -8037,7 +8050,7 @@ function rpReviewRender() {
     const raw = (rs[0].raw_text || '').trim();
     return `<div style="border:0.5px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:10px;background:var(--bg3)">
       <div style="display:flex;gap:8px;align-items:flex-start;margin-bottom:8px">
-        <div style="flex:1;min-width:0"><div style="font-size:11px;color:var(--text3);margin-bottom:2px">Как прислали · ${esc(rs[0].partner || '')}</div>
+        <div style="flex:1;min-width:0"><div style="font-size:11px;color:var(--text3);margin-bottom:2px">Как прислали · ${esc(rs[0].partner || '')} · <b style="color:var(--accent)">${rs.length} поз.</b></div>
           <div style="font-size:12px;color:var(--text2);white-space:pre-wrap;max-height:90px;overflow-y:auto;font-family:'IBM Plex Mono',monospace">${esc(raw)}</div></div>
         <div style="display:flex;flex-direction:column;gap:4px"><button class="btn btn-primary" onclick="rpConfirm('${esc(k)}')" style="font-size:11px;padding:5px 10px;white-space:nowrap"><i class="ti ti-check"></i>Подтвердить</button>
           <button class="btn btn-ghost" onclick="rpReparse('${esc(k)}')" style="font-size:11px;padding:4px 10px;white-space:nowrap" title="Разобрать исходный текст заново (по текущей схеме)"><i class="ti ti-refresh"></i>Заново</button></div></div>
