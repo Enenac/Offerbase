@@ -3641,6 +3641,8 @@ const REQ_STATUS_META = {
   closed:       { dot: '#6b7280', countCls: 'cnt-cls' },
 };
 
+let reqSortMode = (() => { try { return localStorage.getItem('reqSortMode') || 'new'; } catch (_) { return 'new'; } })(); // 'new' | 'day' | 'old'
+function setReqSort(v) { reqSortMode = v; try { localStorage.setItem('reqSortMode', v); } catch (_) {} renderRequests(); }
 let reqView = 'list';         // 'cards' | 'list' — list is the default view
 let reqStatusFilter = 'all';  // 'all' | status key
 
@@ -3660,6 +3662,7 @@ function setReqStatusFilter(s) {
 }
 
 function renderRequestsList() {
+  const _ss = document.getElementById('reqSortSel'); if (_ss && _ss.value !== reqSortMode) _ss.value = reqSortMode;
   const chipsEl = document.getElementById('reqStatusChips');
   const rowsEl = document.getElementById('reqListRows');
   if (!chipsEl || !rowsEl) return;
@@ -3689,7 +3692,15 @@ function renderRequestsList() {
 
   const items = reqStatusFilter === 'all' ? pool : pool.filter(r => r.status === reqStatusFilter);
   // newest first
-  items.sort((a, b) => new Date(b.received_at || b.created_at || 0) - new Date(a.received_at || a.created_at || 0));
+  if (reqSortMode === 'day') {
+    // days newest first, inside a day the earliest request first (11:00, 12:00, 13:00 …)
+    const dk = x => { const d = new Date(x.created_at || x.received_at || 0); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
+    items.sort((a, b) => dk(b) - dk(a) || new Date(a.created_at || 0) - new Date(b.created_at || 0));
+  } else if (reqSortMode === 'old') {
+    items.sort((a, b) => new Date(a.created_at || a.received_at || 0) - new Date(b.created_at || b.received_at || 0));
+  } else {
+    items.sort((a, b) => new Date(b.received_at || b.created_at || 0) - new Date(a.received_at || a.created_at || 0));
+  }
 
   if (!items.length) {
     rowsEl.innerHTML = `<div style="font-size:12px;color:var(--text3);text-align:center;padding:28px;font-family:'IBM Plex Mono',monospace">Пусто</div>`;
@@ -9158,6 +9169,11 @@ function showToast(msg,type='success') {
           <span>Показать KULTRA</span>
         </label>
       </div>
+      <select class="form-input" id="reqSortSel" onchange="setReqSort(this.value)" title="Сортировка списка запросов" style="width:auto;font-size:12px;padding:6px 8px">
+        <option value="new">Сначала новые</option>
+        <option value="day">По дням: внутри дня по порядку</option>
+        <option value="old">Сначала старые</option>
+      </select>
       <div style="display:flex;gap:4px;background:var(--bg2);border:0.5px solid var(--border2);border-radius:8px;padding:3px">
         <button class="btn btn-ghost req-view" data-view="cards" onclick="setReqView('cards')" style="font-size:12px;padding:5px 11px" title="Карточки"><i class="ti ti-layout-kanban"></i></button>
         <button class="btn btn-ghost req-view active" data-view="list" onclick="setReqView('list')" style="font-size:12px;padding:5px 11px" title="Список"><i class="ti ti-list"></i></button>
