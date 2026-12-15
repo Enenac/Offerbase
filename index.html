@@ -7810,7 +7810,9 @@ function rpStripDashes(text) {
     return parts.join(' • ');
   }).filter(Boolean).join('\n');
 }
+const RP_AUTO = false; // automatic parsing of new requests is paused (manual parsing on the «Парсинг» tab and «Распознать (ИИ)» still work)
 async function rpAutoOnCreate(reqId, title, raw) {
+  if (!RP_AUTO) return;
   const text = (raw || '').trim();
   if (!reqId || !text) return;
   try {
@@ -7841,7 +7843,7 @@ async function rpAutoOnCreate(reqId, title, raw) {
 // nothing happens. The admin's open page therefore sweeps recent requests that still have no «Новый формат» and parses them.
 let _rpSweeping = false;
 async function rpSweep() {
-  if (!isAdmin || _rpSweeping || document.hidden) return;
+  if (!RP_AUTO || !isAdmin || _rpSweeping || document.hidden) return;
   _rpSweeping = true;
   try {
     let tried = []; try { tried = JSON.parse(localStorage.getItem('rpTried') || '[]'); } catch (_) {}
