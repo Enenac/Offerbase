@@ -8401,6 +8401,7 @@ function openAddPartnerModal() {
   document.getElementById('newPartnerName').value = '';
   document.getElementById('newPartnerType').value = 'direct';
   document.getElementById('newPartnerLicense').value = '';
+  document.getElementById('newPartnerGeos').value = '';
   fillPartnerPlatformList();
   document.getElementById('newPartnerBrands').innerHTML = '';
   // source suggestions: what's already in the base + the form's list
@@ -8420,9 +8421,17 @@ function fillPartnerPlatformList() {
   const ll = document.getElementById('partnerLicenseList');
   if (ll) ll.innerHTML = [...new Set(allPartners.map(p => (p.license || '').trim()).filter(Boolean))].sort().map(v => `<option value="${esc(v)}"></option>`).join('');
 }
+// "tr, az  bd/in" -> "TR AZ BD IN" (unique, 2-letter codes)
+function normGeos(v) { return [...new Set(((v || '').replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '').match(/\b[A-Za-z]{2}\b/g) || []).map(x => x.toUpperCase()))].join(' '); }
 // partners.platform may not exist yet — retry without it and tell the user
 async function partnerWrite(fn, payload) {
   let r = await fn(payload);
+  if (r.error && /geos/.test(r.error.message)) {
+    const { geos, ...rest } = payload;
+    r = await fn(rest);
+    if (!r.error && geos) showToast('ГЕО партнёра не сохранены: создай колонку geos в partners (SQL в ответе)', 'error');
+    payload = rest;
+  }
   if (r.error && /license/.test(r.error.message)) {
     const { license, ...rest } = payload;
     r = await fn(rest);
@@ -8633,7 +8642,7 @@ function renderPartnersGrid() {
     let offersHtml = '';
     if (isExpanded) {
       if (isDirect && partnerOffers.length > 0) {
-        offersHtml = (p.license ? `<div style="display:flex;align-items:center;gap:6px;padding:8px 14px 0;font-size:11px;color:var(--text2)"><i class="ti ti-certificate" style="font-size:12px;color:var(--text3)"></i><span style="color:var(--text3)">Лицензия:</span> ${esc(p.license)}</div>` : '') + renderDirectBrandSummary(p.id, partnerOffers);
+        offersHtml = (p.geos ? `<div style="display:flex;align-items:flex-start;gap:6px;padding:8px 14px 0;font-size:11px;color:var(--text2)"><i class="ti ti-world" style="font-size:12px;color:var(--text3);margin-top:1px"></i><span style="color:var(--text3)">ГЕО:</span> <span style="font-family:'IBM Plex Mono',monospace">${esc(p.geos)}</span></div>` : '') + (p.license ? `<div style="display:flex;align-items:center;gap:6px;padding:8px 14px 0;font-size:11px;color:var(--text2)"><i class="ti ti-certificate" style="font-size:12px;color:var(--text3)"></i><span style="color:var(--text3)">Лицензия:</span> ${esc(p.license)}</div>` : '') + renderDirectBrandSummary(p.id, partnerOffers);
       } else if (topOffers.length === 0) {
         offersHtml = `<div style="padding:10px 14px;font-size:11px;color:var(--text3)">Офферов нет в базе</div>`;
       } else {
@@ -8820,6 +8829,7 @@ async function openEditPartner(id) {
   document.getElementById('editPartnerName').value = p.name;
   document.getElementById('editPartnerType').value = p.partner_type;
   document.getElementById('editPartnerLicense').value = p.license || '';
+  document.getElementById('editPartnerGeos').value = p.geos || '';
   fillPartnerPlatformList();
   const box = document.getElementById('editPartnerBrands');
   box.innerHTML = '';
@@ -8889,7 +8899,7 @@ async function saveEditPartner() {
   }
 
   // 2) partner record, rename, type
-  const upd = { name, partner_type: type, license: document.getElementById('editPartnerLicense').value.trim() || null };
+  const upd = { name, partner_type: type, license: document.getElementById('editPartnerLicense').value.trim() || null, geos: normGeos(document.getElementById('editPartnerGeos').value) || null };
   const { error } = await partnerWrite(r => sb.from('partners').update(r).eq('id', id), upd);
   if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
   if (oldPartner && oldPartner.name !== name) {
@@ -8968,7 +8978,7 @@ async function addPartner() {
   }
   const partnerName = existing ? existing.name : name;
   if (!existing) {
-    const { error } = await partnerWrite(r => sb.from('partners').insert(r), { name, partner_type: type, project: currentProject, license: document.getElementById('newPartnerLicense').value.trim() || null });
+    const { error } = await partnerWrite(r => sb.from('partners').insert(r), { name, partner_type: type, project: currentProject, license: document.getElementById('newPartnerLicense').value.trim() || null, geos: normGeos(document.getElementById('newPartnerGeos').value) || null });
     if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
   }
 
@@ -9554,6 +9564,10 @@ function showToast(msg,type='success') {
         <label class="form-label">Лицензия</label>
         <input class="form-input" id="editPartnerLicense" list="partnerLicenseList" placeholder="Curaçao, MGA..." autocomplete="off">
       </div>
+      <div class="form-group" style="margin-top:12px">
+        <label class="form-label">ГЕО партнёра <span style="text-transform:none;letter-spacing:0;color:var(--text3)">— все гео, с которыми он работает</span></label>
+        <input class="form-input" id="editPartnerGeos" placeholder="TR AZ BD IN PK LK NP..." autocomplete="off" style="font-family:'IBM Plex Mono',monospace">
+      </div>
       <datalist id="partnerPlatformList"></datalist>
       <datalist id="partnerLicenseList"></datalist>
       <div id="editPartnerBrandsWrap" style="margin-top:16px;display:none">
@@ -9616,6 +9630,10 @@ function showToast(msg,type='success') {
       <div class="form-group" style="margin-top:12px">
         <label class="form-label">Лицензия</label>
         <input class="form-input" id="newPartnerLicense" list="partnerLicenseList" placeholder="Curaçao, MGA..." autocomplete="off">
+      </div>
+      <div class="form-group" style="margin-top:12px">
+        <label class="form-label">ГЕО партнёра <span style="text-transform:none;letter-spacing:0;color:var(--text3)">— все гео, с которыми он работает</span></label>
+        <input class="form-input" id="newPartnerGeos" placeholder="TR AZ BD IN PK LK NP..." autocomplete="off" style="font-family:'IBM Plex Mono',monospace">
       </div>
       <div id="newPartnerBrandsWrap" style="margin-top:16px;display:none">
         <label class="form-label" style="display:block;margin-bottom:6px">Бренды партнёра <span style="text-transform:none;letter-spacing:0;opacity:0.6">— на каждый бренд × гео × источник создастся оффер Direct</span></label>
