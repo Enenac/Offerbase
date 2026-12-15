@@ -4824,6 +4824,8 @@ let bundleMarginTiers = JSON.parse(localStorage.getItem('bundleMarginTiers') || 
   { min: 0,   deduct: 10 },
 ];
 let bundleApplyMargin = localStorage.getItem('bundleApplyMargin') !== 'false'; // default on
+let bundleMinBeforeMargin = localStorage.getItem('bundleMinBeforeMargin') === 'true'; // compare per-GEO minimums with the rate BEFORE margin
+function toggleBundleMinBeforeMargin() { bundleMinBeforeMargin = !bundleMinBeforeMargin; try { localStorage.setItem('bundleMinBeforeMargin', bundleMinBeforeMargin); } catch (_) {} }
 
 function sortMarginTiers() { bundleMarginTiers.sort((a, b) => b.min - a.min); }
 
@@ -5563,7 +5565,7 @@ async function buildGeoBundle() {
       current = current.filter(o => {
         const th = bundleGeoMinUsd(o.geo);
         if (th == null || !(o.rate || '').trim()) return true;
-        const ok = bundleRateUsd(o) >= th - 0.005; // rate as shown in the bundle (after margin)
+        const ok = (bundleMinBeforeMargin ? parseRateToUsd(o.rate) : bundleRateUsd(o)) >= th - 0.005; // after margin unless «до вычета маржи»
         if (!ok) belowGeoMin++;
         return ok;
       });
@@ -5941,7 +5943,7 @@ async function mMailBuild() {
     if (bundleGeoMin.enabled) rows = rows.filter(o => {
       const th = bundleGeoMinUsd(o.geo);
       if (th == null || !(o.rate || '').trim()) return true;
-      const ok = shownUsd(o) >= th - 0.005; if (!ok) cut++; return ok; // rate as shown (after margin)
+      const ok = (bundleMinBeforeMargin ? parseRateToUsd(o.rate) : shownUsd(o)) >= th - 0.005; if (!ok) cut++; return ok; // after margin unless «до вычета маржи»
     });
     rows = deduplicateOffers(rows);
     const order = new Map(geos.map((g, i) => [g, i]));
@@ -7579,6 +7581,7 @@ function mlRenderSettings() {
   mins += grpHtml(mins ? 'Без региона' : '', bundleGeoMin.items.map((it, i) => ({ it, i })).filter(x => !used.has(x.i)));
   el.innerHTML = `
     <label class="ml-chk" style="margin-bottom:6px"><input type="checkbox" ${bundleApplyMargin ? 'checked' : ''} onchange="toggleBundleApplyMargin();mlRenderSettings()" style="accent-color:var(--accent)">Вычитать маржу из ставки</label>
+    <label class="ml-chk" style="margin-bottom:6px" title="Минимум по гео сравнивается с исходной ставкой партнёра (до вычета маржи)"><input type="checkbox" ${bundleMinBeforeMargin ? 'checked' : ''} onchange="toggleBundleMinBeforeMargin()" style="accent-color:var(--accent)">Минимум сравнивать до вычета маржи</label>
     ${tiers}<button class="btn btn-ghost" onclick="addMarginTier();mlRenderSettings()" style="font-size:11px;padding:4px 8px;margin:4px 0 12px"><i class="ti ti-plus"></i>Уровень</button>
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><label class="ml-chk"><input type="checkbox" ${bundleGeoMin.enabled ? 'checked' : ''} onchange="bundleGeoMin.enabled=this.checked;saveBundleGeoMin(false)" style="accent-color:var(--accent)">Минимум по гео</label>
       <select class="form-select" onchange="setBundleGeoMinCur(this.value)" style="width:72px;font-size:11px;padding:3px 6px"><option ${bundleGeoMin.cur === 'EUR' ? 'selected' : ''}>EUR</option><option ${bundleGeoMin.cur === 'USD' ? 'selected' : ''}>USD</option></select>
@@ -7653,7 +7656,7 @@ async function mlBuild() {
     if (bundleGeoMin.enabled) rows = rows.filter(o => {
       const th = bundleGeoMinUsd(o.geo);
       if (th == null || !(o.rate || '').trim()) return true;
-      const ok = mlShownUsd(o) >= th - 0.005; if (!ok) cutMin++; return ok;
+      const ok = (bundleMinBeforeMargin ? parseRateToUsd(o.rate) : mlShownUsd(o)) >= th - 0.005; if (!ok) cutMin++; return ok;
     });
     if (ML.dedup) rows = deduplicateOffers(rows);
     let skipped = 0;
