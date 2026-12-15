@@ -8606,7 +8606,10 @@ function renderPartnersGrid() {
       if (!byPartner.has(k)) byPartner.set(k, []);
       byPartner.get(k).push(o);
     });
-    partners = partners.filter(p => (byPartner.get((p.name || '').trim().toLowerCase()) || []).some(offerMatchesPartnerFilter));
+    const geoOnly = partnerOfferFilter.geos.length > 0 && !partnerOfferFilter.source && !partnerOfferFilter.kpi;
+    partners = partners.filter(p => (byPartner.get((p.name || '').trim().toLowerCase()) || []).some(offerMatchesPartnerFilter) ||
+      // the partner's own «ГЕО партнёра» list counts for a GEO-only filter too
+      (geoOnly && (p.geos || '').toUpperCase().split(/[\s,]+/).some(g => partnerOfferFilter.geos.includes(g))));
   }
   if (sbTypeFilter !== 'all') partners = partners.filter(p => p.partner_type === sbTypeFilter);
   if (partnerSearchQuery) partners = partners.filter(p => p.name.toLowerCase().includes(partnerSearchQuery));
