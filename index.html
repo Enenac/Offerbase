@@ -2364,7 +2364,11 @@ async function fetchAllFilteredOffers() {
 
 function renderTable() {
   const rows = getFiltered();
-  document.getElementById('resultsCount').textContent = `${totalOffers} оффер(ов)`;
+  // Direct: partners that list this GEO in their own «ГЕО партнёра» (even without offers for it yet)
+  const gp = (currentPage === 'direct' && filters.geo) ? (allPartners || []).filter(p => (p.partner_type || '').toLowerCase() === 'direct' && (p.geos || '').toUpperCase().split(/[\s,]+/).includes(String(filters.geo).toUpperCase())).map(p => p.name) : [];
+  const rc = document.getElementById('resultsCount');
+  rc.textContent = `${totalOffers} оффер(ов)`;
+  if (gp.length) { const sp = document.createElement('span'); sp.style.cssText = 'margin-left:10px;color:var(--accent)'; sp.title = 'Партнёры, у которых это гео указано в поле «ГЕО партнёра»'; sp.textContent = `· гео ${filters.geo} у партнёров: ${gp.join(', ')}`; rc.appendChild(sp); }
   document.getElementById('exportBtn').style.display = rows.length > 0 ? '' : 'none';
   const loader = document.getElementById('infiniteLoader');
   if (loader) loader.style.display = 'none';
