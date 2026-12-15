@@ -2368,12 +2368,14 @@ function renderTable() {
   const gp = (currentPage === 'direct' && filters.geo) ? (allPartners || []).filter(p => (p.partner_type || '').toLowerCase() === 'direct' && (p.geos || '').toUpperCase().split(/[\s,]+/).includes(String(filters.geo).toUpperCase())).map(p => p.name) : [];
   const rc = document.getElementById('resultsCount');
   rc.textContent = `${totalOffers} оффер(ов)`;
-  if (gp.length) { const sp = document.createElement('span'); sp.style.cssText = 'margin-left:10px;color:var(--accent)'; sp.title = 'Партнёры, у которых это гео указано в поле «ГЕО партнёра»'; sp.textContent = `· гео ${filters.geo} у партнёров: ${gp.join(', ')}`; rc.appendChild(sp); }
   document.getElementById('exportBtn').style.display = rows.length > 0 ? '' : 'none';
   const loader = document.getElementById('infiniteLoader');
   if (loader) loader.style.display = 'none';
 
-  if (rows.length === 0) {
+  // partners whose own «ГЕО партнёра» has this GEO but who have no offer for it in the list: shown as light "geo + partner" rows
+  const have = new Set(rows.map(o => (o.partner || '').trim().toLowerCase()));
+  const virt = gp.filter(n => !have.has(n.trim().toLowerCase()));
+  if (rows.length === 0 && !virt.length) {
     document.getElementById('offersTable').classList.add('hidden');
     document.getElementById('emptyState').classList.remove('hidden');
     return;
@@ -2381,7 +2383,14 @@ function renderTable() {
   document.getElementById('emptyState').classList.add('hidden');
   document.getElementById('offersTable').classList.remove('hidden');
 
-  document.getElementById('offersBody').innerHTML = rows.map(o => buildRowHtml(o)).join('');
+  document.getElementById('offersBody').innerHTML = rows.map(o => buildRowHtml(o)).join('') + virt.map(n => `
+    <tr class="row-virtual" style="opacity:.8;background:rgba(99,102,241,0.04)">
+      <td class="bulk-cb-col"></td>
+      <td style="width:70px;min-width:70px"><span class="td-geo">${flag(filters.geo)} ${esc(String(filters.geo).toUpperCase())}</span></td>
+      <td colspan="11"><span style="color:var(--text3);font-size:11px;font-style:italic">нет офферов — гео указано в профиле партнёра</span></td>
+      <td><div class="partner-cell"><span class="partner-name">${esc(n)}</span><span class="badge badge-direct" style="font-size:9px">Direct</span></div></td>
+      <td colspan="3"></td>
+    </tr>`).join('');
   if (typeof renderMobile === 'function') renderMobile();
 }
 
