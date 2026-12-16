@@ -3655,6 +3655,31 @@ const REQ_STATUS_META = {
 };
 
 let reqSortMode = (() => { try { return localStorage.getItem('reqSortMode') || 'new'; } catch (_) { return 'new'; } })(); // 'new' | 'day' | 'old'
+// date filter for requests (one day or a range; both empty = all)
+let reqDateFrom = '', reqDateTo = '';
+const reqDay = q => { const d = new Date(q.created_at || q.received_at || 0); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+const reqInRange = q => { if (!reqDateFrom && !reqDateTo) return true; const d = reqDay(q); return (!reqDateFrom || d >= reqDateFrom) && (!reqDateTo || d <= reqDateTo); };
+function setReqDate(from, to) {
+  reqDateFrom = from || ''; reqDateTo = to || '';
+  const f = document.getElementById('reqDateFrom'), t = document.getElementById('reqDateTo');
+  if (f) f.value = reqDateFrom; if (t) t.value = reqDateTo;
+  const x = document.getElementById('reqDateReset'); if (x) x.style.display = (reqDateFrom || reqDateTo) ? '' : 'none';
+  renderRequests();
+}
+function reqDateInput() {
+  let f = document.getElementById('reqDateFrom').value, t = document.getElementById('reqDateTo').value;
+  if (f && !t) t = f; // a single date = that day
+  if (f && t && f > t) [f, t] = [t, f];
+  setReqDate(f, t);
+}
+function reqDatePreset(kind) {
+  const p = n => String(n).padStart(2, '0'), iso = d => `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  const now = new Date();
+  if (kind === 'today') setReqDate(iso(now), iso(now));
+  else if (kind === 'yesterday') { const y = new Date(now); y.setDate(y.getDate() - 1); setReqDate(iso(y), iso(y)); }
+  else if (kind === 'week') { const m = new Date(now); m.setDate(m.getDate() - ((m.getDay() || 7) - 1)); setReqDate(iso(m), iso(now)); }
+  else setReqDate('', '');
+}
 function setReqSort(v) { reqSortMode = v; try { localStorage.setItem('reqSortMode', v); } catch (_) {} renderRequests(); }
 let reqView = 'list';         // 'cards' | 'list' — list is the default view
 let reqStatusFilter = 'all';  // 'all' | status key
@@ -3692,7 +3717,7 @@ function renderRequestsList() {
   allowed.push('not_found'); // «Не найдено» always stays visible in the list
   if (showKultra) allowed.push('kultra');
 
-  const pool = allRequests.filter(r => allowed.includes(r.status));
+  const pool = allRequests.filter(r => allowed.includes(r.status) && reqInRange(r));
   if (reqStatusFilter !== 'all' && !allowed.includes(reqStatusFilter)) reqStatusFilter = 'all';
 
   // status filter chips
@@ -3764,7 +3789,7 @@ function renderRequests() {
   board.style.gridTemplateColumns = `repeat(${cols.length}, minmax(0, 1fr))`;
 
   board.innerHTML = cols.map(col => {
-    const reqs = allRequests.filter(r => r.status === col.key);
+    const reqs = allRequests.filter(r => r.status === col.key && reqInRange(r));
     return `
     <div class="kb-col" data-status="${col.key}">
       <div class="kb-col-header">
@@ -6038,7 +6063,7 @@ function renderMobileRequests() {
   const esc = s => (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
   const allowed = ['new', 'sent', 'proposed', 'proposed_alt', 'duplicate', 'closed'];
-  const pool = allRequests.filter(r => allowed.includes(r.status));
+  const pool = allRequests.filter(r => allowed.includes(r.status) && reqInRange(r));
 
   chips.innerHTML = [['all', 'Все'], ...allowed.map(k => [k, REQ_STATUS_LABELS[k]])].map(([k, label]) => {
     const n = k === 'all' ? pool.length : pool.filter(r => r.status === k).length;
@@ -9246,6 +9271,15 @@ function showToast(msg,type='success') {
           <input type="checkbox" id="showKultra" onchange="renderRequests()" style="accent-color:var(--accent)">
           <span>Показать KULTRA</span>
         </label>
+      </div>
+      <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+        <input type="date" class="form-input" id="reqDateFrom" onchange="reqDateInput()" title="С даты (одна дата = этот день)" style="width:auto;font-size:12px;padding:5px 8px">
+        <span style="color:var(--text3);font-size:12px">—</span>
+        <input type="date" class="form-input" id="reqDateTo" onchange="reqDateInput()" title="По дату" style="width:auto;font-size:12px;padding:5px 8px">
+        <button class="btn btn-ghost" onclick="reqDatePreset('today')" style="font-size:11px;padding:4px 8px">Сегодня</button>
+        <button class="btn btn-ghost" onclick="reqDatePreset('yesterday')" style="font-size:11px;padding:4px 8px">Вчера</button>
+        <button class="btn btn-ghost" onclick="reqDatePreset('week')" style="font-size:11px;padding:4px 8px">Неделя</button>
+        <button class="btn btn-ghost" id="reqDateReset" onclick="reqDatePreset('all')" style="font-size:11px;padding:4px 8px;display:none;color:var(--red)">× Сбросить</button>
       </div>
       <select class="form-input" id="reqSortSel" onchange="setReqSort(this.value)" title="Сортировка списка запросов" style="width:auto;font-size:12px;padding:6px 8px">
         <option value="new">Сначала новые</option>
