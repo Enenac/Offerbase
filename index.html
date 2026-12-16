@@ -7516,7 +7516,7 @@ function renderStatsPage() {
 // plus memory of what has already gone out: table mailing_sent (project, key = geo|brand|source|type, rate_usd = shown rate,
 // batch, sent_at). A product is skipped when it was sent within the chosen window at the same or a higher rate.
 let ML = (() => {
-  const d = { regions: [], geos: '', sources: [], types: [], datePreset: 'week', from: '', to: '', exclude: [], skipSent: true, sentDays: 7, dedup: true, sort: true };
+  const d = { regions: [], geos: '', sources: [], types: [], platforms: [], datePreset: 'week', from: '', to: '', exclude: [], skipSent: true, sentDays: 7, dedup: true, sort: true };
   try { return { ...d, ...(JSON.parse(localStorage.getItem('mlState') || 'null') || {}) }; } catch (_) { return d; }
 })();
 let _mlRows = [], _mlBuilt = false, _mlWarned = false;
@@ -7568,10 +7568,10 @@ async function openMailingPage() {
 
 async function mlLoadOptions() {
   try {
-    const { data } = await sb.from('offers').select('traffic_source, game_type').eq('project', currentProject).eq('status', 'active')
+    const { data } = await sb.from('offers').select('traffic_source, game_type, platform').eq('project', currentProject).eq('status', 'active')
       .or('partner_type.neq.Direct,partner_type.is.null').limit(100000);
     const cnt = (k) => { const m = new Map(); (data || []).forEach(o => { const v = (o[k] || '').trim(); if (v && !isBlankSource(v)) m.set(v, (m.get(v) || 0) + 1); }); return [...m.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]); };
-    window._mlSourceOpts = cnt('traffic_source'); window._mlTypeOpts = cnt('game_type');
+    window._mlSourceOpts = cnt('traffic_source'); window._mlTypeOpts = cnt('game_type'); window._mlPlatOpts = cnt('platform');
     mlRenderPills();
   } catch (_) {}
 }
@@ -7584,6 +7584,7 @@ function mlRenderPills() {
     : '<span style="font-size:12px;color:var(--text3)">Регионы не заведены в Настройках</span>';
   document.getElementById('mlSources').innerHTML = (window._mlSourceOpts || ML.sources).map(s => mlPill(s, ML.sources.includes(s), `mlToggle('sources',decodeURIComponent('${q(s)}'))`)).join('') || '<span style="font-size:12px;color:var(--text3)">Загрузка…</span>';
   document.getElementById('mlTypes').innerHTML = (window._mlTypeOpts || ML.types).map(s => mlPill(s, ML.types.includes(s), `mlToggle('types',decodeURIComponent('${q(s)}'))`)).join('') || '<span style="font-size:12px;color:var(--text3)">Загрузка…</span>';
+  document.getElementById('mlPlatforms').innerHTML = (window._mlPlatOpts || ML.platforms).map(s => mlPill(s, ML.platforms.includes(s), `mlToggle('platforms',decodeURIComponent('${q(s)}'))`)).join('') || '<span style="font-size:12px;color:var(--text3)">Загрузка…</span>';
   const P = [['today', 'Сегодня'], ['yesterday', 'Вчера'], ['week', 'Эта неделя'], ['month', 'Месяц'], ['all', 'Всё время']];
   document.getElementById('mlDates').innerHTML = P.map(([k, l]) => mlPill(l, ML.datePreset === k, `mlPreset('${k}')`)).join('');
   const [f, t] = ML.datePreset === 'custom' ? [ML.from, ML.to] : mlDates(ML.datePreset);
@@ -7725,6 +7726,7 @@ async function mlBuild() {
     const { data, error } = await q.limit(100000);
     if (error) throw error;
     let rows = (data || []).filter(o => { const v = offerVersionInfo(o); return !v || v.isLatest; });
+    if ((ML.platforms || []).length) { const pf = new Set(ML.platforms.map(p => p.trim().toLowerCase())); rows = rows.filter(o => pf.has((o.platform || '').trim().toLowerCase())); }
     const ex = new Set(ML.exclude.map(n => n.toLowerCase()));
     if (ex.size) rows = rows.filter(o => !ex.has((o.partner || '').trim().toLowerCase()));
     let cutMin = 0;
@@ -9591,6 +9593,7 @@ function showToast(msg,type='success') {
         <input class="form-input" id="mlGeos" autocomplete="off" placeholder="Или гео вручную: IT DE PL" oninput="mlGeosTyped(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();mlGeosTyped(this);mlBuild();}" style="margin-top:8px;font-family:'IBM Plex Mono',monospace;font-size:12px"></div>
       <div class="ml-box"><div class="ml-h">Источник <span class="ml-sub">— пусто = все</span></div><div id="mlSources" class="ml-pills"></div></div>
       <div class="ml-box"><div class="ml-h">Тип игры <span class="ml-sub">— пусто = все</span></div><div id="mlTypes" class="ml-pills"></div></div>
+      <div class="ml-box"><div class="ml-h">Платформа <span class="ml-sub">— пусто = все</span></div><div id="mlPlatforms" class="ml-pills"></div></div>
       <div class="ml-box"><div class="ml-h">Дата получения</div><div id="mlDates" class="ml-pills"></div>
         <div style="display:flex;align-items:center;gap:6px;margin-top:8px">
           <input type="date" id="mlFrom" class="form-input" onchange="mlDateRange()" style="color-scheme:dark;font-size:12px"><span style="color:var(--text3)">—</span>
