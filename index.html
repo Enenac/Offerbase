@@ -3689,7 +3689,7 @@ function renderRequestsList() {
   const allowed = ['new', 'sent', 'proposed', 'proposed_alt', 'duplicate', 'closed'];
   if (showWishlist) allowed.push('wishlist');
   if (showRejected) allowed.push('rejected');
-  if (showNotFound) allowed.push('not_found');
+  allowed.push('not_found'); // «Не найдено» always stays visible in the list
   if (showKultra) allowed.push('kultra');
 
   const pool = allRequests.filter(r => allowed.includes(r.status));
@@ -3733,7 +3733,7 @@ function renderRequestsList() {
     <div class="rq-row" onclick="openReqDetail('${req.id}')">
       <span class="rq-status rq-status-btn" onclick="event.stopPropagation();toggleReqStatusMenu('${req.id}')" title="Сменить статус" style="${KB_COUNT_STYLES[meta.countCls]};cursor:pointer">
         <span style="width:6px;height:6px;border-radius:50%;background:${meta.dot};display:inline-block"></span>
-        <span class="rq-status-label">${REQ_STATUS_LABELS[req.status] || req.status}</span>
+        <span class="rq-status-label">${REQ_STATUS_LABELS[req.status] || req.status}${req.status === 'not_found' && req.nf_reason ? ` · <span style="color:var(--text3)" title="Причина">${esc(req.nf_reason)}</span>` : ''}</span>
         <i class="ti ti-chevron-down" style="font-size:10px;opacity:0.55;flex-shrink:0"></i>
       </span>
       <span class="rq-title">${esc(req.title) || 'Без названия'}</span>
@@ -3756,7 +3756,7 @@ function renderRequests() {
   const cols = [...KB_COLUMNS.slice(0, 4)]; // Новый, Отправлен, Предложен, Предложена альтернатива
   if (showWishlist) cols.push({ key: 'wishlist',  label: 'Вишлист',   dot: '#a855f7', countCls: 'cnt-wish' });
   if (showRejected) cols.push({ key: 'rejected',  label: 'Отклонён',  dot: '#ef4444', countCls: 'cnt-rej' });
-  if (showNotFound) cols.push({ key: 'not_found', label: 'Не найдено', dot: '#0ea5e9', countCls: 'cnt-nf' });
+  cols.push({ key: 'not_found', label: 'Не найдено', dot: '#0ea5e9', countCls: 'cnt-nf' });
   if (showKultra) cols.push({ key: 'kultra', label: 'KULTRA', dot: '#fb7185', countCls: 'cnt-kul' });
   cols.push({ key: 'duplicate', label: 'Повторный запрос', dot: '#fb923c', countCls: 'cnt-dup' });
   cols.push(KB_COLUMNS[4]); // Закрыт
@@ -3966,6 +3966,7 @@ async function openReqDetail(reqId) {
           <select class="form-select" style="font-size:11px;padding:4px 8px;width:auto" onchange="updateReqStatus('${reqId}', this.value)">
             ${['new', 'sent', 'proposed', 'proposed_alt', 'rejected', 'not_found', 'wishlist', 'duplicate', ...(isAdmin ? ['kultra'] : []), 'closed'].map(s => `<option value="${s}" ${req.status === s ? 'selected' : ''}>${REQ_STATUS_LABELS[s]}</option>`).join('')}
           </select>
+          ${req.status === 'not_found' ? `<span style="font-size:11px;color:var(--text2);cursor:pointer" title="Изменить причину" onclick="openNfReason('${reqId}')">· причина: ${esc(req.nf_reason || '— не указана')}</span>` : ''}
         </div>
       </div>
 
@@ -4347,7 +4348,56 @@ async function setReqStatusQuick(reqId, status) {
   updateRequestsBadge();
 }
 
+// «Не найдено» asks for a reason: pick from a growing list or type your own (it joins the list)
+const NF_DEFAULT_REASONS = ['Высокая запрашиваемая ставка'];
+const nfKey = () => 'nf_reasons:' + currentProject;
+async function nfLoadReasons() {
+  let list = [];
+  try { const { data } = await sb.from('app_settings').select('value').eq('key', nfKey()).maybeSingle(); if (data && data.value && Array.isArray(data.value.list)) list = data.value.list; } catch (_) {}
+  // reasons already used in requests also belong in the list
+  (allRequests || []).forEach(q => { if (q.nf_reason && !list.includes(q.nf_reason)) list.push(q.nf_reason); });
+  NF_DEFAULT_REASONS.forEach(x => { if (!list.includes(x)) list.unshift(x); });
+  return list;
+}
+async function openNfReason(reqId) {
+  const req = allRequests.find(q => q.id === reqId); if (!req) return;
+  const list = await nfLoadReasons();
+  let ov = document.getElementById('nfOverlay');
+  if (!ov) {
+    ov = document.createElement('div'); ov.id = 'nfOverlay'; ov.className = 'modal-overlay hidden';
+    ov.onclick = e => { if (e.target === ov) { ov.classList.add('hidden'); renderRequests(); } };
+    document.body.appendChild(ov);
+  }
+  ov.innerHTML = `<div class="modal" style="max-width:480px"><div class="modal-header"><span class="modal-title"><i class="ti ti-search-off"></i> Не найдено — причина</span><button class="icon-btn" onclick="document.getElementById('nfOverlay').classList.add('hidden');renderRequests()"><i class="ti ti-x"></i></button></div>
+    <div class="modal-body" style="padding:16px 20px">
+      <div style="font-size:12px;color:var(--text2);margin-bottom:10px">${esc(req.title || '')}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">${list.map(x => `<button class="btn btn-ghost" style="font-size:12px;padding:4px 10px" onclick="document.getElementById('nfReason').value=this.textContent.trim()">${esc(x)}</button>`).join('')}</div>
+      <input class="form-input" id="nfReason" autocomplete="off" placeholder="Своя причина..." value="${esc(req.nf_reason || '')}" onkeydown="if(event.key==='Enter'){event.preventDefault();nfSave('${reqId}')}">
+      <div style="font-size:11px;color:var(--text3);margin-top:6px">Новая причина сама добавится в список.</div>
+    </div>
+    <div class="modal-footer" style="padding:12px 20px;display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn btn-ghost" onclick="document.getElementById('nfOverlay').classList.add('hidden');renderRequests()">Отмена</button>
+      <button class="btn btn-primary" onclick="nfSave('${reqId}')">Сохранить</button></div></div>`;
+  ov.classList.remove('hidden');
+  setTimeout(() => document.getElementById('nfReason').focus(), 50);
+}
+async function nfSave(reqId) {
+  const reason = (document.getElementById('nfReason').value || '').trim();
+  if (!reason) { showToast('Укажи причину', 'error'); return; }
+  let { error } = await sb.from('requests').update({ status: 'not_found', nf_reason: reason }).eq('id', reqId);
+  if (error && /nf_reason/.test(error.message)) {
+    await sb.from('requests').update({ status: 'not_found' }).eq('id', reqId);
+    showToast('Причина не сохранена: создай колонку nf_reason в requests (SQL в ответе)', 'error');
+  } else if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
+  const list = await nfLoadReasons();
+  if (!list.includes(reason)) { list.push(reason); }
+  await sb.from('app_settings').upsert({ key: nfKey(), value: { list }, updated_at: new Date().toISOString() });
+  document.getElementById('nfOverlay').classList.add('hidden');
+  await loadRequests();
+}
+
 async function updateReqStatus(reqId, status) {
+  if (status === 'not_found') { openNfReason(reqId); return; }
   if (status === 'proposed' || status === 'proposed_alt') { openProposeModal(reqId, status); return; }
   await sb.from('requests').update({ status }).eq('id', reqId);
   await loadRequests();
@@ -9191,10 +9241,7 @@ function showToast(msg,type='success') {
         <span>Показать отклонённые</span>
       </label>
       <div id="reqAdminControls" style="display:none;align-items:center;gap:16px">
-        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:11px;color:var(--text3)">
-          <input type="checkbox" id="showNotFound" onchange="renderRequests()" style="accent-color:var(--accent)">
-          <span>Показать не найдено</span>
-        </label>
+        <input type="checkbox" id="showNotFound" checked style="display:none">
         <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:11px;color:var(--text3)">
           <input type="checkbox" id="showKultra" onchange="renderRequests()" style="accent-color:var(--accent)">
           <span>Показать KULTRA</span>
