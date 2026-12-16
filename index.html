@@ -2610,7 +2610,7 @@ async function parseTemplate() {
     // New layout: …/Платформа/Конверт/Другое/Партнёр — partner is always LAST, "Другое" may itself contain slashes.
     // Old layout (≤10 fields): …/Платформа/Партнёр.
     // pasted lines often start with a flag emoji (🇳🇱 NL) — Windows shows it as letters and it breaks GEO filters, so drop it
-    const geo = (parts[0] || '').replace(/[\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}]/gu, '').replace(/\s+/g, ' ').trim();
+    const geo = (parts[0] || '').replace(/[\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}]/gu, '').replace(/\s+/g, ' ').replace(/\bGB\b/gi, 'UK').trim(); // the UK is always «UK» in our base
     const [, brand, source, game_type, rate, min_deposit, capa, kpi, platform] = parts;
     let conversion = null, other = null, partner;
     if (parts.length <= 10) partner = parts[9];
@@ -2810,7 +2810,7 @@ async function saveOffer() {
 
   const payload = {
     project: currentProject,
-    geo: document.getElementById('f-geo').value.trim().toUpperCase()||null,
+    geo: (document.getElementById('f-geo').value.trim().toUpperCase().replace(/\bGB\b/g, 'UK'))||null,
     brand: resolvedBrand,
     rate: document.getElementById('f-rate').value.trim()||null,
     traffic_source: document.getElementById('f-source').value||null,
