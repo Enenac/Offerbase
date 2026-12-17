@@ -7659,8 +7659,27 @@ function mlDateRange() {
   mlSave(); mlRenderPills();
 }
 function mlField(k) { exportFieldsEnabled[k] = !exportFieldsEnabled[k]; try { localStorage.setItem('exportFields', JSON.stringify(exportFieldsEnabled)); } catch (_) {} mlRenderPills(); }
+// country names typed in Russian/English → GEO codes (whole words only; ≥3 Cyrillic letters in a row = a name, not a mis-typed code)
+const GEO_NAMES = {
+  'австралия': 'AU', 'australia': 'AU', 'канада': 'CA', 'canada': 'CA', 'новая зеландия': 'NZ', 'new zealand': 'NZ', 'новозеландия': 'NZ',
+  'германия': 'DE', 'germany': 'DE', 'франция': 'FR', 'france': 'FR', 'италия': 'IT', 'italy': 'IT', 'испания': 'ES', 'spain': 'ES',
+  'португалия': 'PT', 'portugal': 'PT', 'польша': 'PL', 'poland': 'PL', 'австрия': 'AT', 'austria': 'AT', 'швейцария': 'CH', 'switzerland': 'CH',
+  'бельгия': 'BE', 'belgium': 'BE', 'нидерланды': 'NL', 'голландия': 'NL', 'netherlands': 'NL', 'ирландия': 'IE', 'ireland': 'IE',
+  'великобритания': 'UK', 'англия': 'UK', 'британия': 'UK', 'швеция': 'SE', 'sweden': 'SE', 'норвегия': 'NO', 'norway': 'NO',
+  'финляндия': 'FI', 'finland': 'FI', 'дания': 'DK', 'denmark': 'DK', 'чехия': 'CZ', 'венгрия': 'HU', 'hungary': 'HU', 'румыния': 'RO', 'romania': 'RO',
+  'болгария': 'BG', 'bulgaria': 'BG', 'греция': 'GR', 'greece': 'GR', 'турция': 'TR', 'turkey': 'TR', 'словакия': 'SK', 'slovakia': 'SK',
+  'словения': 'SI', 'хорватия': 'HR', 'сербия': 'RS', 'индия': 'IN', 'india': 'IN', 'бангладеш': 'BD', 'пакистан': 'PK', 'бразилия': 'BR', 'brazil': 'BR',
+  'мексика': 'MX', 'mexico': 'MX', 'аргентина': 'AR', 'чили': 'CL', 'колумбия': 'CO', 'перу': 'PE', 'нигерия': 'NG', 'nigeria': 'NG', 'гана': 'GH', 'ghana': 'GH',
+  'кения': 'KE', 'kenya': 'KE', 'юар': 'ZA', 'египет': 'EG', 'марокко': 'MA', 'япония': 'JP', 'japan': 'JP', 'сша': 'US', 'usa': 'US', 'казахстан': 'KZ',
+  'узбекистан': 'UZ', 'азербайджан': 'AZ', 'грузия': 'GE', 'армения': 'AM', 'украина': 'UA', 'эстония': 'EE', 'латвия': 'LV', 'литва': 'LT',
+};
+const GEO_NAME_RE = new RegExp('(?<![А-Яа-яЁёA-Za-z])(' + Object.keys(GEO_NAMES).sort((a, b) => b.length - a.length).map(k => k.replace(/ /g, '\\s+')).join('|') + ')(?![А-Яа-яЁёA-Za-z])', 'gi');
+const geoNamesToCodes = v => (v || '').replace(GEO_NAME_RE, m => GEO_NAMES[m.toLowerCase().replace(/\s+/g, ' ')] || m);
+function mlGeosFix(v) {
+  return geoNamesToCodes(v).replace(/[А-Яа-яЁё]+/g, w => w.length >= 3 ? w : fixGeoLayout(w));
+}
 function mlGeosTyped(el) {
-  el.value = fixGeoLayout(el.value).replace(/[,;\n]+/g, ' ').replace(/ {2,}/g, ' ').toUpperCase();
+  el.value = mlGeosFix(el.value).replace(/[,;\n]+/g, ' ').replace(/ {2,}/g, ' ').toUpperCase();
   ML.geos = el.value; mlSave();
 }
 function mlOpt() {
@@ -7746,7 +7765,7 @@ async function mlRefreshSentInfo() {
 }
 
 async function mlBuild() {
-  const manual = (document.getElementById('mlGeos').value || '').split(/[,\s]+/).map(g => g.trim().toUpperCase()).filter(Boolean);
+  const manual = mlGeosFix(document.getElementById('mlGeos').value || '').split(/[,\s]+/).map(g => g.trim().toUpperCase()).filter(Boolean);
   // blocks in fixed region order; a GEO belongs to the first selected region that has it; hand-typed GEOs form a last block
   const geos = [], groups = [];
   mlSortedRegions().filter(r => ML.regions.map(String).includes(String(r.id))).forEach(r => {
