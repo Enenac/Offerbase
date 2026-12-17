@@ -7838,7 +7838,10 @@ function mlRender() {
   mlRenderPartners(all);
   document.getElementById('mlText').value = blocks.join('\n\n');
   document.getElementById('mlCount').textContent = `${total} оффер(ов)` + (skipped ? ` · уже отправлено, пропущено: ${skipped}` : '') + (cutMin ? ` · ниже минимума: ${cutMin}` : '') + (exN ? ` · без партнёров: ${exN}` : '') + (_mlHide.size ? ` · скрыто партнёров: ${_mlHide.size}` : '');
-  if (!total && !_mlHide.size) showToast(skipped ? 'Новых офферов нет — всё уже отправлялось' : 'По этим фильтрам офферов нет', 'error');
+  if (!total && !_mlHide.size) {
+    const f = [ML.sources.length && 'источник: ' + ML.sources.join('/'), ML.types.length && 'тип: ' + ML.types.join('/'), (ML.platforms || []).length && 'платформа: ' + ML.platforms.join('/'), ML.datePreset !== 'all' && 'дата: ' + ({ today: 'сегодня', yesterday: 'вчера', week: 'эта неделя', month: 'месяц', custom: 'свой период' }[ML.datePreset] || ML.datePreset)].filter(Boolean);
+    showToast(skipped ? 'Новых офферов нет — всё уже отправлялось' : 'По этим фильтрам офферов нет' + (f.length ? ' · включены: ' + f.join(', ') : ''), 'error');
+  }
 }
 function mlTogglePartner(name) {
   const k = String(name).trim().toLowerCase();
