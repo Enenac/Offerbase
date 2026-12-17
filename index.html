@@ -906,6 +906,13 @@ tr:hover .row-actions{opacity:1}
         </div>
       </div>
       <div class="filter-dropdown">
+        <button class="btn btn-ghost" onclick="event.stopPropagation();openBulkPlatformMenu()" style="font-size:11px;padding:4px 10px"><i class="ti ti-layout-grid"></i>Сменить платформу<i class="ti ti-chevron-down" style="font-size:10px;opacity:0.6;margin-left:3px"></i></button>
+        <div class="filter-menu hidden" id="menu-bulkPlatform" style="right:0;left:auto;min-width:200px">
+          <div class="filter-search"><input type="text" id="bulkPlatformSearch" placeholder="Платформа + Enter" oninput="renderBulkPlatformList()" onkeydown="if(event.key==='Enter'){event.preventDefault();setSelectedPlatform(this.value)}"></div>
+          <div class="filter-menu-list" id="bulk-platform-list"></div>
+        </div>
+      </div>
+      <div class="filter-dropdown">
         <button class="btn btn-ghost" onclick="event.stopPropagation();openBulkGameMenu()" style="font-size:11px;padding:4px 10px"><i class="ti ti-device-gamepad-2"></i>Сменить тип игры<i class="ti ti-chevron-down" style="font-size:10px;opacity:0.6;margin-left:3px"></i></button>
         <div class="filter-menu hidden" id="menu-bulkGame" style="right:0;left:auto;min-width:190px">
           <div class="filter-menu-list" id="bulk-game-list"></div>
@@ -4602,6 +4609,48 @@ async function setSelectedGame(game) {
   }
   invalidateOfferVersions();
   showToast(value ? `Тип игры «${value}» → ${ids.length} оффер(ов)` : `Тип игры убран у ${ids.length} оффер(ов)`, 'success');
+  bulkMode = false;
+  document.getElementById('offersTable').classList.remove('bulk-mode');
+  document.getElementById('bulkModeBtn').innerHTML = '<i class="ti ti-trash"></i>Удалить';
+  clearSelection();
+  buildDynamicFilters();
+  loadOffers();
+}
+
+// Bulk "Сменить платформу": all platforms used in the project (most used first); a new one can be typed + Enter; "-" clears it
+let _bulkPlatforms = [];
+async function openBulkPlatformMenu() {
+  toggleFilterMenu('bulkPlatform');
+  const search = document.getElementById('bulkPlatformSearch');
+  search.value = ''; setTimeout(() => search.focus(), 30);
+  document.getElementById('bulk-platform-list').innerHTML = '<div style="padding:8px 10px;font-size:11px;color:var(--text3)">Загрузка…</div>';
+  const { data } = await sb.from('offers').select('platform').eq('project', currentProject).limit(100000);
+  const m = new Map();
+  (data || []).forEach(o => { const v = (o.platform || '').trim(); if (v && v !== '-' && v !== '—') { const k = v.toLowerCase(); const e = m.get(k); if (e) e.n++; else m.set(k, { v, n: 1 }); } });
+  _bulkPlatforms = [...m.values()].sort((a, b) => b.n - a.n).map(e => e.v);
+  renderBulkPlatformList();
+}
+function renderBulkPlatformList() {
+  const raw = (document.getElementById('bulkPlatformSearch').value || '').trim(), q = raw.toLowerCase();
+  const all = _bulkPlatforms.filter(p => !q || p.toLowerCase().includes(q));
+  const typed = raw && !_bulkPlatforms.some(p => p.toLowerCase() === q)
+    ? `<div class="filter-option" style="font-style:italic" onclick="setSelectedPlatform(decodeURIComponent('${encodeURIComponent(raw)}'))">Новая: ${esc(raw)}</div>` : '';
+  document.getElementById('bulk-platform-list').innerHTML = typed
+    + (q ? '' : `<div class="filter-option" onclick="setSelectedPlatform('')">- (убрать платформу)</div>`)
+    + all.map(p => `<div class="filter-option" onclick="setSelectedPlatform(decodeURIComponent('${encodeURIComponent(p)}'))">${esc(p)}</div>`).join('');
+}
+async function setSelectedPlatform(platform) {
+  const ids = [...document.querySelectorAll('.row-cb:checked')].map(el => el.value);
+  closeAllMenus();
+  if (ids.length === 0) { showToast('Ничего не выбрано', 'error'); return; }
+  const value = (platform || '').trim() || null;
+  const BATCH = 200;
+  for (let i = 0; i < ids.length; i += BATCH) {
+    const { error } = await sb.from('offers').update({ platform: value }).in('id', ids.slice(i, i + BATCH));
+    if (error) { showToast('Ошибка: ' + error.message, 'error'); return; }
+  }
+  invalidateOfferVersions();
+  showToast(value ? `Платформа «${value}» → ${ids.length} оффер(ов)` : `Платформа убрана у ${ids.length} оффер(ов)`, 'success');
   bulkMode = false;
   document.getElementById('offersTable').classList.remove('bulk-mode');
   document.getElementById('bulkModeBtn').innerHTML = '<i class="ti ti-trash"></i>Удалить';
