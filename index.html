@@ -7621,6 +7621,9 @@ async function mlLoadOptions() {
       .or('partner_type.neq.Direct,partner_type.is.null').limit(100000);
     const cnt = (k) => { const m = new Map(); (data || []).forEach(o => { const v = (o[k] || '').trim(); if (v && !isBlankSource(v)) m.set(v, (m.get(v) || 0) + 1); }); return [...m.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]); };
     window._mlSourceOpts = cnt('traffic_source'); window._mlTypeOpts = cnt('game_type'); window._mlPlatOpts = cnt('platform');
+    // drop saved selections that no longer exist among the options (an invisible stale pill still filters everything out)
+    const prune = (k, opts) => { const names = new Map(opts.map(([v]) => [v.toLowerCase(), v])); const keep = ML[k].map(v => names.get(String(v).toLowerCase())).filter(Boolean); if (keep.length !== ML[k].length || keep.some((v, i) => v !== ML[k][i])) { ML[k] = [...new Set(keep)]; mlSave(); } };
+    prune('sources', window._mlSourceOpts); prune('types', window._mlTypeOpts); prune('platforms', window._mlPlatOpts);
     mlRenderPills();
   } catch (_) {}
 }
